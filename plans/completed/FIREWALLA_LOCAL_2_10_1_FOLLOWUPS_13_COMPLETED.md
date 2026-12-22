@@ -137,3 +137,5 @@ Follow-up notes, none of which block, tracked in a new issue:
   USER_GUIDE.
 
 ## Done
+
+2026-12-22: released 2.10.1, #13 closed. Item 2 live check and review notes are in #15.
