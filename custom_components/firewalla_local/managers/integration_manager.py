@@ -3151,7 +3151,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             self.build_ap_device_identifier(ap.asset_id) for ap in access_points
         }
 
-        wireless_manager = getattr(self.coordinator, "wireless_manager", None)
+        wireless_manager = self.coordinator.wireless_manager
 
         for ap in access_points:
             device_name = self._build_ap_device_name(ap)
@@ -3207,11 +3207,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                             merge_connections={connection},
                         )
 
-        # Prune devices not owned by this reconciler. Each device family
-        # (tracked-client, AP) must explicitly skip the others to avoid
-        # cross-family removal. If a new device family is added, both
-        # prune loops (here and in async_reconcile_tracked_client_devices)
-        # must be updated to skip it.
+        # Only prune AP/switch devices owned by this entry; leave the primary
+        # box device, tracked-client devices, and any foreign devices untouched.
         entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
         ap_prefix = f"{entry_key}_ap_"
         for device in dr.async_entries_for_config_entry(
