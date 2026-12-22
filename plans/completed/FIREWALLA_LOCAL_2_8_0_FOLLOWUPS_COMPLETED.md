@@ -118,3 +118,5 @@ T5 (coordinator, after approval): merge, tag 2.8.0, zip, release; D8 issue close
   - `int()` on an absurdly long digit port key (pre-existing).
 
 ## Done
+
+2.8.0 released and verified live 2026-12-22: old 8 SSID traffic sensors gone, 24 per-band sensors present; a 5 GHz counter reset already happened live and only that band dropped (the F1 fix working). #7, #9 closed; #8 closed won't-fix (D8).

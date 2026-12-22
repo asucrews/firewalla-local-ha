@@ -163,3 +163,5 @@ T8 (coordinator): merge, tag 2.9.0, zip, release.
   - USER_GUIDE AP section: Free storage and Uplink MAC bullets mis-indented under Port.
 
 ## Done
+
+2.9.0 released and verified live 2026-12-22: 57 hidden enabled trackers home with ap_mac; AP/switch MAC connections; Uplink MAC = Gold port MAC; Gold and AP sensors sane (Gold had just rebooted, uptime matched). #11, #12 closed; follow-ups #13.
