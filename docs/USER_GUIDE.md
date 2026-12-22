@@ -1165,7 +1165,9 @@ point:
 - **Lifecycle:** new Wi-Fi clients discovered on refresh are added without
   reloading; at setup, stale automatic trackers for hosts no longer in the
   inventory (or all automatic trackers when the option is turned off) are
-  cleaned up without touching hand-picked trackers
+  cleaned up without touching hand-picked trackers. When an automatic tracker
+  is removed, its MAC-only device is removed too (unless another Firewalla
+  Local entity remains on it)
 
 ## Rule-backed switches
 

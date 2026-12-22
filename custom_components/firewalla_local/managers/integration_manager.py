@@ -3270,7 +3270,15 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         wifi_client_trackers_enabled: bool = False,
         known_host_macs: frozenset[str] = frozenset(),
     ) -> None:
-        """Reconcile picked and automatic Wi-Fi device tracker registry entries."""
+        """Reconcile picked and automatic Wi-Fi device tracker registry entries.
+
+        When an automatic tracker is removed and no entity from this config
+        entry remains on its device, this entry is removed from that device
+        (skipping primary, AP/switch, and tracked-client devices). On Home
+        Assistant 2026.10+ (single config entry per device), removing the sole
+        owner deletes the MAC-only device; on older multi-entry versions, only
+        this entry's link is removed and other entries stay intact.
+        """
         entity_registry = er.async_get(self.coordinator.hass)
         expected_unique_ids = {
             self.build_entity_unique_id(
@@ -3334,6 +3342,11 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                         include_disabled_entities=True,
                     )
                 )
+                # Under HA 2026.10+ (single config entry per device), removing
+                # this entry from a MAC-only device deletes the device (HA keeps
+                # its name/area in deleted_devices). Under older multi-entry
+                # HA versions, another integration's config entry stays intact
+                # and only this entry's link is removed.
                 if not has_remaining_entry_entity:
                     device_registry.async_update_device(
                         device.id,

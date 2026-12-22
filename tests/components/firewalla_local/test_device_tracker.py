@@ -1329,12 +1329,58 @@ async def test_auto_tracker_removal_unlinks_foreign_device_only_when_empty(
             config_entry=entry,
             device_id=primary_device.id,
         )
+        synthetic_ap_tracker = entity_registry.async_get_or_create(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_02:00:00:00:AA:98_device_tracker",
+            config_entry=entry,
+            device_id=ap_device.id,
+        )
+        synthetic_picked_tracker = entity_registry.async_get_or_create(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_02:00:00:00:AA:97_device_tracker",
+            config_entry=entry,
+            device_id=picked_device.id,
+        )
+        # Also test bare entry-owned AP and tracked-client devices with no
+        # remaining entities so _is_entry_owned_identifiers alone guards them.
+        bare_owned_ap = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={im.build_ap_device_identifier("02:00:00:00:01:99")},
+            name="Bare AP",
+        )
+        bare_owned_tracked = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={
+                im.build_tracked_client_device_identifier("02:00:00:00:AA:96")
+            },
+            name="Bare Tracked",
+        )
+        bare_ap_tracker = entity_registry.async_get_or_create(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_02:00:00:00:AA:95_device_tracker",
+            config_entry=entry,
+            device_id=bare_owned_ap.id,
+        )
+        bare_tracked_tracker = entity_registry.async_get_or_create(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_02:00:00:00:AA:96_device_tracker",
+            config_entry=entry,
+            device_id=bare_owned_tracked.id,
+        )
         await im.async_reconcile_device_tracker_entities(
             ("02:00:00:00:AA:01",),
             wifi_client_trackers_enabled=False,
             known_host_macs=frozenset(),
         )
         assert entity_registry.async_get(synthetic_primary_tracker.entity_id) is None
+        assert entity_registry.async_get(synthetic_ap_tracker.entity_id) is None
+        assert entity_registry.async_get(synthetic_picked_tracker.entity_id) is None
+        assert entity_registry.async_get(bare_ap_tracker.entity_id) is None
+        assert entity_registry.async_get(bare_tracked_tracker.entity_id) is None
         primary_after = device_registry.async_get(primary_device.id)
         assert primary_after is not None
         assert entry.entry_id in primary_after.config_entries
@@ -1342,6 +1388,161 @@ async def test_auto_tracker_removal_unlinks_foreign_device_only_when_empty(
         assert (
             entry.entry_id in device_registry.async_get(picked_device.id).config_entries
         )
+        assert (
+            entry.entry_id in device_registry.async_get(bare_owned_ap.id).config_entries
+        )
+        assert (
+            entry.entry_id
+            in device_registry.async_get(bare_owned_tracked.id).config_entries
+        )
+
+
+async def test_auto_tracker_removal_deletes_sole_owner_device(
+    hass: HomeAssistant,
+) -> None:
+    """Test D2r: removing an auto tracker deletes a sole-owner MAC-only device."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: [],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    device_registry = dr.async_get(hass)
+    sole_empty_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "02:00:00:00:aa:02")},
+        name="Sole Auto Phone",
+    )
+    sole_kept_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "02:00:00:00:aa:03")},
+        name="Sole Shared Tablet",
+    )
+
+    hosts = tuple(
+        FirewallaHostRuntime(
+            mac=mac,
+            host_name=name,
+            ip_address=ip,
+            group_name=None,
+            network_name="LAN",
+            connection_type=None,
+            last_active=1774285600.0,
+            download_bytes=None,
+            upload_bytes=None,
+            stale=False,
+        )
+        for mac, name, ip in (
+            ("02:00:00:00:AA:02", "Auto Phone", "192.0.2.12"),
+            ("02:00:00:00:AA:03", "Auto Tablet", "192.0.2.13"),
+        )
+    )
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    }
+                }
+            }
+        },
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:02",
+                "staInfo": {"assetUID": "02:00:00:00:01:01", "ssid": "StudioWifi"},
+            },
+            {
+                "mac": "02:00:00:00:AA:03",
+                "staInfo": {"assetUID": "02:00:00:00:01:01", "ssid": "StudioWifi"},
+            },
+        ],
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(*hosts),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        entity_registry = er.async_get(hass)
+        # Keep one extra Firewalla entity on sole_kept_device so removing its
+        # auto tracker must leave both the entity link and the device intact.
+        entity_registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{entry.entry_id}_extra_on_sole_kept",
+            config_entry=entry,
+            device_id=sole_kept_device.id,
+        )
+
+        # Turn off automatic Wi-Fi trackers so both trackers are removed on reload.
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                CONF_DEVICE_TRACKERS: [],
+                CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+                CONF_WIFI_CLIENT_TRACKERS: False,
+            },
+        )
+        await hass.async_block_till_done()
+
+        # Sole-owner device with no remaining entities is deleted.
+        assert device_registry.async_get(sole_empty_device.id) is None
+
+        # Sole-owner device with a remaining Firewalla entity stays intact.
+        kept_after = device_registry.async_get(sole_kept_device.id)
+        assert kept_after is not None
+        assert entry.entry_id in kept_after.config_entries
+
+        # Host-gone case on a sole-owner MAC-only device also deletes it.
+        sole_host_gone_device = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            connections={(dr.CONNECTION_NETWORK_MAC, "02:00:00:00:aa:04")},
+            name="Sole Host Gone",
+        )
+        host_gone_tracker = entity_registry.async_get_or_create(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_02:00:00:00:AA:04_device_tracker",
+            config_entry=entry,
+            device_id=sole_host_gone_device.id,
+        )
+        im = entry.runtime_data.integration_manager
+        await im.async_reconcile_device_tracker_entities(
+            (),
+            wifi_client_trackers_enabled=True,
+            known_host_macs=frozenset(),
+        )
+        assert entity_registry.async_get(host_gone_tracker.entity_id) is None
+        assert device_registry.async_get(sole_host_gone_device.id) is None
 
 
 async def test_unpicking_wifi_client_preserves_tracker_entity_id(
