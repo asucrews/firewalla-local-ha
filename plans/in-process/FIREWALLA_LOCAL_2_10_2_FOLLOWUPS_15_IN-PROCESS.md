@@ -118,7 +118,7 @@ CP1 round 1 (2026-12-22): commits eacdf94, 294bd6a, 9417811, ac6d49f, 0d9ba6a.
   - per-port and per-band sets kept;
   - a 2.10.1 test now passes a non-empty inventory;
   - `async_remove_device` on 2026.10+, which behaves like `remove_config_entry_id` on a device that only this entry owns.
-- Follow-ups go to #16:
+- Follow-ups go to #17:
   - contain registry errors in the refresh-time reconcile;
   - the debug log line for a taken MAC now repeats every poll.
 - Notes only:
