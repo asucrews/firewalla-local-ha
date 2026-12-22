@@ -141,5 +141,8 @@ T6 (coordinator): merge, tag, zip, release.
   single-host weak-password task lowers hosts_scanned; release_type may repeat
   firmware_release_type; blocked destinations 0 vs None on garbage destCnt; weak_hosts may list
   fewer names than the count; by_category double-counts a destination blocked in two categories.
+- 2026-12-22 CP2 fix round (9b29697..f36ea5f, D3f). Pre-review (Sonnet): PASS (pure rename +
+  docs, pytest 821). Review (Opus, Codex fallback): APPROVED; branch ready for 2.10.0. Follow-up:
+  the "today" sensors could be total_increasing instead of measurement for long-term statistics.
 
 ## Done
