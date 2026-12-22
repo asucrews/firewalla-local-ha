@@ -59,7 +59,8 @@ D9. Version 2.10.1.
 ## Allowed visible changes
 
 - None on the live box beyond: Gold Uptime changes less often; new mounts/ports appear without a
-  reload; foreign devices stop listing Firewalla Local after their auto tracker is removed.
+  reload; when an auto tracker is removed, its MAC-only Firewalla Local device is deleted too (D2r,
+  user decision 2026-12-22).
 - No unique ID or entity ID changes (D5 test guards the live slugs).
 
 ## Verification
@@ -88,13 +89,42 @@ T5 (coordinator): merge, tag, zip, release; update #13.
 
 ## Gotchas
 
-- D2/D3 touch the device registry: never remove a device, only this entry's link; never touch the
-  primary, AP/switch or another integration's config entry.
+- D2r: only this entry's link is removed. That deletes a device only when this entry is its sole
+  owner and none of our entities is left on it. Never touch the primary, AP/switch or tracked-client
+  devices, or another integration's config entry.
 - D5 must not change any slug that exists today.
 - D7 listeners must be removed on unload (`entry.async_on_unload`).
 - Vocabulary rule (docs/ARCHITECTURE.md): published keys and labels say `host`.
 - Fixtures synthetic only; this fork is public.
 
 ## Review log
+
+CP1 round 1 (2026-12-22). Pre-review (Sonnet): PASS. Review (Opus): CHANGES REQUESTED.
+- The live box runs HA 2026.12.3. Since 2026.10, each device belongs to exactly one config entry. Each auto
+  tracker sits on its own connection-only device that only this entry owns (live check: all 57 are
+  like that). So D2's "foreign device" case can't happen there, and `remove_config_entry_id` deletes
+  the device.
+  User decision: delete it. D2 is revised below (D2r).
+- D3's detach never runs on a picked→auto unpick: the reload starts with no Wi-Fi data. HA restores
+  the entity ID from `deleted_entities` anyway, and the D3 test passes on `main` too. Planner call:
+  drop the detach (D3r).
+- D8 deviation accepted: the AP bullets are correctly nested under "Diagnostic sensors". No doc change.
+- Follow-up notes, not fixed here:
+  - The tests run on HA 2026.2 while live runs 2026.12. Move the test env to 2026.10+.
+  - `async_get_device` and `DeviceEntry.config_entries` are deprecated, with removal set for 2027.10.
+  - The `/a_/b` vs `/a/_b` slug collision needs contrived mount names.
+  - An AP that appears after setup still needs a reload for its status, health and uptime entities.
+
+D2r. When reconcile removes an auto tracker, look at the device its registry entry was on. If that
+     device has no other entity from this entry, and it is not the primary, an AP/switch, or a
+     tracked-client device, then remove this entry from it. Under HA 2026.10+ this deletes the
+     device, since it has a single owner; HA keeps its name and area in `deleted_devices`. If the
+     device has another config entry (the older multi-entry model), only this entry's link goes,
+     as before. Tests must show:
+     - the device is deleted when this entry is its only owner;
+     - nothing happens while an entity of ours remains;
+     - own devices are never touched.
+D3r. Remove the D3 detach code. Keep the entity-ID test, but name and comment it as relying on HA's
+     restore of `deleted_entities` (a regression guard), not on our code.
 
 ## Done
