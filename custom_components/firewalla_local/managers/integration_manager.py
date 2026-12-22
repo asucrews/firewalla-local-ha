@@ -3111,8 +3111,10 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
     def async_reconcile_ap_devices(
         self,
         access_points: tuple[FirewallaAccessPoint, ...],
+        *,
+        prune: bool = True,
     ) -> None:
-        """Create, update, and prune AP7 access-point devices."""
+        """Create, update, and optionally prune AP7 access-point devices."""
         device_registry = dr.async_get(self.coordinator.hass)
         router_device = self.async_ensure_primary_device()
         expected_identifiers = {
@@ -3176,6 +3178,9 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                             device.id,
                             new_connections={*device.connections, connection},
                         )
+
+        if not prune:
+            return
 
         # Only prune AP/switch devices owned by this entry; leave the primary
         # box device, tracked-client devices, and any foreign devices untouched.
