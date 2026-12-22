@@ -1548,7 +1548,12 @@ async def test_auto_tracker_removal_deletes_sole_owner_device(
 async def test_unpicking_wifi_client_preserves_tracker_entity_id(
     hass: HomeAssistant,
 ) -> None:
-    """Test D3: unpicking a Wi-Fi client keeps its tracker registry entry and ID."""
+    """Regression guard (D3r): unpicking a Wi-Fi client keeps its custom entity ID.
+
+    Relies on Home Assistant restoring the entity ID from ``deleted_entities``
+    when the automatic Wi-Fi tracker is re-added after device pruning, not on
+    integration detach code.
+    """
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="license-123",
@@ -1648,7 +1653,8 @@ async def test_unpicking_wifi_client_preserves_tracker_entity_id(
         )
         await hass.async_block_till_done()
 
-        # Tracked-client device is pruned, but entity survives with custom entity_id.
+        # Tracked-client device is pruned; HA restores custom entity_id from
+        # deleted_entities when the automatic Wi-Fi tracker is added.
         assert _tracked_client_device(hass, entry, "02:00:00:00:AA:01") is None
         survived_id = entity_registry.async_get_entity_id(
             "device_tracker", DOMAIN, unique_id

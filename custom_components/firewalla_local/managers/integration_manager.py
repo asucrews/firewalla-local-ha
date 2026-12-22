@@ -33,7 +33,6 @@ from ..const import (
     PLATFORM_SENSOR,
     PLATFORM_SWITCH,
 )
-from ..coordinator import get_enabled_wifi_client_trackers
 from ..helpers.device_registry import via_device_kwargs
 from ..models import (
     FirewallaApplianceIdentityInput,
@@ -3047,17 +3046,6 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
 
         entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
         tracked_client_prefix = f"{entry_key}_tracked_client_"
-        wifi_client_trackers_enabled = get_enabled_wifi_client_trackers(
-            self.entry.options
-        )
-        wireless_manager = getattr(self.coordinator, "wireless_manager", None)
-        entity_registry = (
-            er.async_get(self.coordinator.hass)
-            if wifi_client_trackers_enabled and wireless_manager is not None
-            else None
-        )
-        tracker_prefix = f"{self.entry.entry_id}_"
-        tracker_suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
         for device in dr.async_entries_for_config_entry(
             device_registry, self.entry.entry_id
         ):
@@ -3075,32 +3063,6 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 for identifier in device.identifiers
             ):
                 continue
-            if entity_registry is not None and wireless_manager is not None:
-                for entity_entry in er.async_entries_for_device(
-                    entity_registry,
-                    device.id,
-                    include_disabled_entities=True,
-                ):
-                    if (
-                        entity_entry.config_entry_id != self.entry.entry_id
-                        or entity_entry.domain != PLATFORM_DEVICE_TRACKER
-                        or entity_entry.platform != DOMAIN
-                        or not entity_entry.unique_id.startswith(tracker_prefix)
-                        or not entity_entry.unique_id.endswith(tracker_suffix)
-                    ):
-                        continue
-                    entry_mac = entity_entry.unique_id[
-                        len(tracker_prefix) : -len(tracker_suffix)
-                    ]
-                    if (
-                        entry_mac
-                        and wireless_manager.get_matched_sta_connection(entry_mac)
-                        is not None
-                    ):
-                        entity_registry.async_update_entity(
-                            entity_entry.entity_id,
-                            device_id=None,
-                        )
             device_registry.async_update_device(
                 device.id,
                 remove_config_entry_id=self.entry.entry_id,
