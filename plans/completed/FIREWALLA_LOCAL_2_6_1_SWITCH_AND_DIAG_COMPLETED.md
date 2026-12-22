@@ -111,3 +111,6 @@ T4 (coordinator, after CP1 approval): merge to `main`, tag `2.6.1`, build and at
   (`mac<MAC>`) is not redacted (same as 2.6.0).
 
 ## Done
+
+Dec 22: released 2.6.1 (merge 57fb57d). Live: both switches keep only `AP status`; the AP keeps all
+17 entities. The 3-entry diagnostics check moved to #3; the 2.7.0 dump confirmed 3 separate asset entries. Follow-ups: #8.
