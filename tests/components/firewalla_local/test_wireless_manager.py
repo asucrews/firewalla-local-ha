@@ -288,12 +288,25 @@ def test_parse_three_band_and_two_band_aps_with_tx_power_object_and_string() -> 
     assert manager.get_ap_band_client_count("ap-uid-1", "2g") == 0
     assert manager.get_ssid_client_count("TestNet") == 2
     assert manager.get_ssid_client_count("TestGuest") == 1
-    # TestNet txBytes: 1200 + 0 + 5000 + 300 + 1000 = 7500
-    assert manager.get_ssid_tx_bytes("TestNet") == 7500
-    # TestNet rxBytes: 800 + 0 + 7000 + 400 + 2000 = 10200
-    assert manager.get_ssid_rx_bytes("TestNet") == 10200
-    assert manager.get_ssid_tx_bytes("TestGuest") == 0
-    assert manager.get_ssid_rx_bytes("TestGuest") == 0
+    # TestNet per-band txBytes/rxBytes across both APs
+    assert manager.has_ssid_band_interface("TestNet", "2g") is True
+    assert manager.has_ssid_band_interface("TestNet", "5g") is True
+    assert manager.has_ssid_band_interface("TestNet", "6g") is True
+    assert manager.get_ssid_band_tx_bytes("TestNet", "2g") == 1500
+    assert manager.get_ssid_band_rx_bytes("TestNet", "2g") == 1200
+    assert manager.get_ssid_band_tx_bytes("TestNet", "5g") == 1000
+    assert manager.get_ssid_band_rx_bytes("TestNet", "5g") == 2000
+    assert manager.get_ssid_band_tx_bytes("TestNet", "6g") == 5000
+    assert manager.get_ssid_band_rx_bytes("TestNet", "6g") == 7000
+    assert manager.has_ssid_band_interface("TestGuest", "2g") is True
+    assert manager.has_ssid_band_interface("TestGuest", "5g") is False
+    assert manager.has_ssid_band_interface("TestGuest", "6g") is False
+    assert manager.get_ssid_band_tx_bytes("TestGuest", "2g") == 0
+    assert manager.get_ssid_band_rx_bytes("TestGuest", "2g") == 0
+    assert manager.get_ssid_band_tx_bytes("TestGuest", "5g") is None
+    assert manager.get_ssid_band_rx_bytes("TestGuest", "5g") is None
+    assert manager.get_ssid_band_tx_bytes("TestGuest", "6g") is None
+    assert manager.get_ssid_band_rx_bytes("TestGuest", "6g") is None
 
     # staInfo lookup with missing optional keys
     sta_partial = manager.get_sta_connection("02:00:00:00:AA:02")
@@ -497,8 +510,9 @@ def test_malformed_and_bool_values_return_none_without_raising() -> None:
     assert live.utilization_by_band == {}
     assert live.temperature_by_band == {}
 
-    assert manager.get_ssid_tx_bytes("TestNet") is None
-    assert manager.get_ssid_rx_bytes("TestNet") is None
+    assert manager.has_ssid_band_interface("TestNet", "2g") is True
+    assert manager.get_ssid_band_tx_bytes("TestNet", "2g") is None
+    assert manager.get_ssid_band_rx_bytes("TestNet", "2g") is None
 
     sta = manager.get_sta_connection("02:00:00:00:AA:02")
     assert sta is not None
@@ -519,7 +533,8 @@ def test_no_aps_returns_empty_views() -> None:
     assert manager.get_access_points_live() == ()
     assert manager.get_sta_connections() == ()
     assert manager.get_ssid_client_count("TestNet") is None
-    assert manager.get_ssid_tx_bytes("TestNet") is None
+    assert manager.get_ssid_band_tx_bytes("TestNet", "2g") is None
+    assert manager.has_ssid_band_interface("TestNet", "2g") is False
 
 
 def test_unmatched_stainfo_asset_uid_returns_none_not_zero() -> None:
@@ -779,3 +794,166 @@ def test_global_sys_config_parsing() -> None:
     assert bad_cfg.wifi_auto_steer is None
     assert bad_cfg.wifi_auto_optimize is None
     assert bad_cfg.wifi_dfs_channels is None
+
+
+def test_ssid_band_traffic_ignores_nameless_interfaces_and_isolates_band_drop() -> None:
+    """Test per-band SSID sums ignore nameless interfaces and isolate band resets."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "ap-1": {"model": "fwap-D", "sysConfig": {"name": "AP 1"}},
+                    "ap-2": {"model": "fwap-D", "sysConfig": {"name": "AP 2"}},
+                }
+            }
+        },
+        "assets": {
+            "ap-1": {
+                "aps": {
+                    "ath0": {
+                        "ssid": "TestNet",
+                        "band": "2g",
+                        "txBytes": 1000,
+                        "rxBytes": 2000,
+                    },
+                    "ath01": {
+                        "ssid": "TestNet",
+                        "band": "2g",
+                        "txBytes": 500,
+                        "rxBytes": 250,
+                    },
+                    "ath1": {
+                        "ssid": "TestNet",
+                        "band": "5g",
+                        "txBytes": 4000,
+                        "rxBytes": 8000,
+                    },
+                    "ath9": {
+                        "band": "5g",
+                        "txBytes": 99999,
+                        "rxBytes": 99999,
+                    },
+                }
+            },
+            "ap-2": {
+                "aps": {
+                    "ath0": {
+                        "ssid": "TestNet",
+                        "band": "2g",
+                        "txBytes": 300,
+                        "rxBytes": 400,
+                    }
+                }
+            },
+        },
+    }
+
+    manager.handle_refresh(payload)
+    assert manager.get_ssid_band_tx_bytes("TestNet", "2g") == 1800
+    assert manager.get_ssid_band_rx_bytes("TestNet", "2g") == 2650
+    assert manager.get_ssid_band_tx_bytes("TestNet", "5g") == 4000
+    assert manager.get_ssid_band_rx_bytes("TestNet", "5g") == 8000
+    assert manager.get_ssid_band_tx_bytes("TestNet", "6g") is None
+    assert manager.get_ssid_band_rx_bytes("TestNet", "6g") is None
+
+    # A 2g radio reset only changes 2g; 5g remains unaffected.
+    payload["assets"]["ap-1"]["aps"]["ath0"]["txBytes"] = 10  # type: ignore[index]
+    payload["assets"]["ap-1"]["aps"]["ath0"]["rxBytes"] = 20  # type: ignore[index]
+    manager.handle_refresh(payload)
+    assert manager.get_ssid_band_tx_bytes("TestNet", "2g") == 810
+    assert manager.get_ssid_band_rx_bytes("TestNet", "2g") == 670
+    assert manager.get_ssid_band_tx_bytes("TestNet", "5g") == 4000
+    assert manager.get_ssid_band_rx_bytes("TestNet", "5g") == 8000
+
+
+def test_client_counts_return_none_without_stainfo_even_when_ap_is_live() -> None:
+    """Test band and SSID client counts return None when _has_sta_data is False."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "ap-1": {"model": "fwap-D", "sysConfig": {"name": "AP 1"}},
+                },
+                "profile": {
+                    "ssid-uuid-1": {"ssid": "TestNet", "band": "2.4g+5g"},
+                },
+            }
+        },
+        "assets": {
+            "ap-1": {
+                "wifis": {"wifi0": {"band": "5g", "temp": 42}},
+                "aps": {
+                    "ath0": {
+                        "ssid": "TestNet",
+                        "band": "5g",
+                        "txBytes": 100,
+                        "rxBytes": 200,
+                    }
+                },
+            }
+        },
+        "hosts": [
+            {"mac": "02:00:00:00:AA:01"},
+            {"mac": "02:00:00:00:AA:02", "staInfo": {}},
+        ],
+    }
+
+    manager.handle_refresh(payload)
+    assert manager.get_ap_band_client_count("ap-1", "5g") is None
+    assert manager.get_ap_band_client_count("ap-1", "2g") is None
+    assert manager.get_ssid_client_count("TestNet") is None
+    # AP total client_count rules (D14) remain unchanged.
+    ap1 = manager.get_access_point("ap-1")
+    assert ap1 is not None
+    assert ap1.client_count == 0
+
+    # Once any host carries staInfo, unused bands/SSIDs report 0.
+    payload["hosts"] = [
+        {
+            "mac": "02:00:00:00:AA:01",
+            "staInfo": {"assetUID": "ap-1", "band": "5g", "ssid": "TestNet"},
+        }
+    ]
+    manager.handle_refresh(payload)
+    assert manager.get_ap_band_client_count("ap-1", "5g") == 1
+    assert manager.get_ap_band_client_count("ap-1", "2g") == 0
+    assert manager.get_ssid_client_count("TestNet") == 1
+    assert manager.get_ssid_client_count("OtherNet") == 0
+
+
+def test_switch_port_settings_deduplicates_keys_for_same_port() -> None:
+    """Test duplicate port keys keep str(port) when present, else first sorted key."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Core Switch"},
+                        "switchSysConfig": {
+                            "portSettings": {
+                                "02": {"pvid": 99, "app": {"lanUid": "net-wrong"}},
+                                "2": {"pvid": 1, "app": {"lanUid": "net-exact"}},
+                                " 2": {"pvid": 88, "app": {"lanUid": "net-space"}},
+                                "05": {"pvid": 55, "app": {"lanUid": "net-05"}},
+                                "005": {"pvid": 5, "app": {"lanUid": "net-005"}},
+                            }
+                        },
+                    }
+                }
+            }
+        }
+    }
+
+    manager.handle_refresh(payload)
+
+    sw = manager.get_access_point("02:00:00:00:02:01")
+    assert sw is not None
+    assert [p.port for p in sw.port_settings] == [2, 5]
+    assert sw.port_settings[0].pvid == 1
+    assert sw.port_settings[0].lan_uid == "net-exact"
+    assert sw.port_settings[1].pvid == 5
+    assert sw.port_settings[1].lan_uid == "net-005"

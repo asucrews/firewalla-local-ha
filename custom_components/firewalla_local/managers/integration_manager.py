@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta, tzinfo
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.helpers import device_registry as dr
@@ -223,9 +224,13 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         self._network_usage_by_uuid: dict[str, FirewallaNetworkUsageSummary] = {}
         self._top_talkers_by_uuid: dict[str, tuple[FirewallaNetworkTopTalker, ...]] = {}
         self._internet_quality_samples: tuple[FirewallaInternetQualitySample, ...] = ()
+        self._network_names_by_uuid: Mapping[str, str] | None = None
+        self._network_names_cache_data: FirewallaRuntimeSnapshot | None = None
 
     def handle_refresh(self, snapshot: FirewallaRuntimeSnapshot) -> None:
         """Shape manager-owned appliance views from one refresh snapshot."""
+        self._network_names_by_uuid = None
+        self._network_names_cache_data = None
         self._system_info = self._build_system_info(snapshot.appliance_identity)
         self._system_status = self._build_system_status(snapshot.appliance_runtime)
         self._latest_speed_test = self._build_latest_speed_test(snapshot.speed_tests)
@@ -288,6 +293,23 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         return tuple(
             self._with_usage(network) for network in self._collect_networks(payload)
         )
+
+    def get_network_names_by_uuid(self) -> Mapping[str, str]:
+        """Return a per-refresh mapping of network UUID to display name."""
+        current_data = self.coordinator.data
+        if (
+            self._network_names_by_uuid is not None
+            and current_data is not None
+            and current_data is self._network_names_cache_data
+        ):
+            return self._network_names_by_uuid
+        names = MappingProxyType(
+            {network.uuid: network.name for network in self.get_networks()}
+        )
+        if current_data is not None:
+            self._network_names_by_uuid = names
+            self._network_names_cache_data = current_data
+        return names
 
     def get_speed_tests(
         self,
@@ -2797,7 +2819,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
     async def async_reconcile_ssid_entities(
         self, profile_uuids: tuple[str, ...]
     ) -> None:
-        """Remove stale SSID registry entries when profiles disappear."""
+        """Remove stale SSID registry entries and retired aggregate traffic sensors."""
         entity_registry = er.async_get(self.coordinator.hass)
         expected_prefixes = tuple(
             self.build_entity_unique_id(
@@ -2806,6 +2828,14 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             )
             for profile_uuid in profile_uuids
         )
+        retired_unique_ids = {
+            self.build_entity_unique_id(
+                object_id=f"ssid_{profile_uuid}_{metric}",
+                suffix=ENTITY_SUFFIX_SENSOR,
+            )
+            for profile_uuid in profile_uuids
+            for metric in ("tx_bytes", "rx_bytes")
+        }
 
         for entity_entry in er.async_entries_for_config_entry(
             entity_registry,
@@ -2814,6 +2844,12 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             if entity_entry.platform != DOMAIN:
                 continue
             if "_ssid_" not in entity_entry.unique_id:
+                continue
+            if (
+                entity_entry.domain == PLATFORM_SENSOR
+                and entity_entry.unique_id in retired_unique_ids
+            ):
+                entity_registry.async_remove(entity_entry.entity_id)
                 continue
             if entity_entry.unique_id.startswith(expected_prefixes):
                 continue

@@ -3140,3 +3140,163 @@ async def test_system_status_exposes_global_sys_config_flags(
     assert present_state.attributes[ATTR_SYSTEM_WIFI_DFS_CHANNELS] is True
     assert "maxComp" not in present_state.attributes
     assert "disLegacyConfig" not in present_state.attributes
+
+
+async def test_switch_status_caches_network_lookup_once_per_refresh(
+    hass: HomeAssistant,
+) -> None:
+    """Test two switches share one get_networks() call per refresh."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={CONF_ENABLE_NETWORK_ENTITIES: False},
+    )
+    entry.add_to_hass(hass)
+
+    def _payload(lan_name: str) -> dict[str, object]:
+        return {
+            "policyRules": [],
+            "networkConfig": {
+                "interface": {
+                    "bridge": {
+                        "br0": {
+                            "meta": {
+                                "name": lan_name,
+                                "type": "lan",
+                                "uuid": "11111111-1111-4111-8111-111111111111",
+                            },
+                            "enabled": True,
+                        }
+                    }
+                },
+                "apc": {
+                    "assets": {
+                        "02:00:00:00:02:01": {
+                            "model": "fwsw-B",
+                            "sysConfig": {"name": "Core Switch"},
+                            "switchSysConfig": {
+                                "portSettings": {
+                                    "1": {
+                                        "pvid": 1,
+                                        "app": {
+                                            "lanUid": (
+                                                "11111111-1111-4111-8111-111111111111"
+                                            )
+                                        },
+                                    }
+                                }
+                            },
+                        },
+                        "02:00:00:00:03:01": {
+                            "model": "fwsw-B",
+                            "sysConfig": {"name": "Desk Switch"},
+                            "switchSysConfig": {
+                                "portSettings": {
+                                    "1": {
+                                        "pvid": 1,
+                                        "app": {
+                                            "lanUid": (
+                                                "11111111-1111-4111-8111-111111111111"
+                                            )
+                                        },
+                                    }
+                                }
+                            },
+                        },
+                    }
+                },
+            },
+        }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(
+                side_effect=[
+                    _payload("Main LAN"),
+                    _payload("Renamed LAN"),
+                    _payload("Third LAN"),
+                ]
+            ),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        sw1 = hass.states.get("binary_sensor.core_switch_switch_status")
+        sw2 = hass.states.get("binary_sensor.desk_switch_switch_status")
+        assert sw1 is not None and sw1.attributes["port_1_network"] == "Main LAN"
+        assert sw2 is not None and sw2.attributes["port_1_network"] == "Main LAN"
+
+        integration_manager = entry.runtime_data.integration_manager
+        with (
+            patch.object(
+                integration_manager,
+                "get_network_names_by_uuid",
+                wraps=integration_manager.get_network_names_by_uuid,
+            ) as spy_lookup,
+            patch.object(
+                integration_manager,
+                "get_networks",
+                wraps=integration_manager.get_networks,
+            ) as spy_get_networks,
+        ):
+            await entry.runtime_data.coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert spy_lookup.call_count == 2
+            calls_after_refresh = spy_get_networks.call_count
+            # Repeated switch-table reads within the same refresh hit the cache.
+            assert (
+                integration_manager.get_network_names_by_uuid()[
+                    "11111111-1111-4111-8111-111111111111"
+                ]
+                == "Renamed LAN"
+            )
+            assert spy_get_networks.call_count == calls_after_refresh
+
+        sw1 = hass.states.get("binary_sensor.core_switch_switch_status")
+        sw2 = hass.states.get("binary_sensor.desk_switch_switch_status")
+        assert sw1 is not None and sw1.attributes["port_1_network"] == "Renamed LAN"
+        assert sw2 is not None and sw2.attributes["port_1_network"] == "Renamed LAN"
+
+        # Next refresh invalidates the cache so renamed networks are never stale.
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        sw1 = hass.states.get("binary_sensor.core_switch_switch_status")
+        sw2 = hass.states.get("binary_sensor.desk_switch_switch_status")
+        assert sw1 is not None and sw1.attributes["port_1_network"] == "Third LAN"
+        assert sw2 is not None and sw2.attributes["port_1_network"] == "Third LAN"
+
+        # Simulate a fresh refresh boundary directly and confirm 2 reads -> 1 call.
+        integration_manager.handle_refresh(entry.runtime_data.coordinator.data)
+        with patch.object(
+            integration_manager,
+            "get_networks",
+            wraps=integration_manager.get_networks,
+        ) as spy_direct:
+            assert (
+                integration_manager.get_network_names_by_uuid()[
+                    "11111111-1111-4111-8111-111111111111"
+                ]
+                == "Third LAN"
+            )
+            assert (
+                integration_manager.get_network_names_by_uuid()[
+                    "11111111-1111-4111-8111-111111111111"
+                ]
+                == "Third LAN"
+            )
+            assert spy_direct.call_count == 1
