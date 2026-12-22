@@ -125,5 +125,11 @@ T6 (coordinator): merge, tag, zip, release.
 - 2026-12-22 CP1 stop (T1 done at 975cffb): plan used `devices` for D3c/D4 keys, which the
   vocabulary tests reject. Planner: renamed to `host_count` / `hosts` / "New hosts"; D4 edge cases
   settled (None without reference; no lower bound on the window).
+- 2026-12-22 CP1 (7de8e7c..bffdada). Pre-review (Sonnet): PASS, 0 blocking. Review (Opus, Codex
+  fallback): APPROVED, 0 blocking; pytest 817 passed. Payload refreshes each update; reference_at
+  moves; unique IDs clear of all reconcilers; total_increasing kept (recorder treats <10 % dips as
+  noise, the monthly drop as a reset). Follow-ups: missing download/upload counts as 0; no
+  usage/plan reconciler (setup-time only); negative bytes pass; optional suggested GB/TB unit.
+  V3: confirm plan % basis (ISP 1 likely >100 %).
 
 ## Done
