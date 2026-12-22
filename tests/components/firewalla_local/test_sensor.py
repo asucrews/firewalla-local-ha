@@ -3845,3 +3845,376 @@ async def test_ap_diagnostic_timestamp_sensors_and_reconcile(
         await im.async_reconcile_ap_entities(("02:00:00:00:01:01",))
         assert registry.async_get(s_fw_1.entity_id) is not None
         assert registry.async_get(s_fw_2.entity_id) is None
+
+
+async def test_gold_uptime_holds_minute_jitter_and_updates_on_real_reboot(
+    hass: HomeAssistant,
+) -> None:
+    """Test D4: Gold Uptime holds within +/-60s jitter and updates on real reboot."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-uptime",
+        title="Firewalla Uptime",
+        data={
+            CONF_LICENSE: "license-uptime",
+            CONF_HOST: "192.0.2.20",
+            CONF_GID: "gid-up",
+            CONF_EID: "eid-up",
+            CONF_AID: "aid-up",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    # Exact minute boundary: 1_700_000_040 (28333334 * 60)
+    base_boot = 1_700_000_040
+    # Poll 1: boot_epoch = base_boot + 29 -> rounds to base_boot
+    # Poll 2: boot_epoch = base_boot + 31 -> +60s (held at base_boot)
+    # Poll 3: boot_epoch = base_boot - 31 -> -60s (held at base_boot)
+    # Poll 4: boot_epoch = base_boot + 360 -> real reboot (> 60s), updates!
+    current_time = [datetime.fromtimestamp(base_boot + 1000 + 29, tz=UTC)]
+    payloads = [
+        {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "osUptime": 1000,
+        },
+        {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "osUptime": 1060,
+        },
+        {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "osUptime": 1120,
+        },
+        {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "osUptime": 1140,
+        },
+    ]
+
+    with (
+        patch(
+            "custom_components.firewalla_local.coordinator.dt_util.utcnow",
+            side_effect=lambda: current_time[0],
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient."
+            "async_get_runtime_init_payload",
+            new=AsyncMock(side_effect=payloads),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        uptime_state = _state_for_unique_suffix(hass, "sensor", "_system_uptime_sensor")
+        expected_initial = datetime.fromtimestamp(base_boot, tz=UTC).isoformat()
+        assert uptime_state.state == expected_initial
+
+        # +60s jitter -> held
+        current_time[0] = datetime.fromtimestamp(base_boot + 1060 + 31, tz=UTC)
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(uptime_state.entity_id).state == expected_initial  # type: ignore[union-attr]
+
+        # -60s jitter -> held
+        current_time[0] = datetime.fromtimestamp(base_boot + 1120 - 31, tz=UTC)
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(uptime_state.entity_id).state == expected_initial  # type: ignore[union-attr]
+
+        # +360s real reboot -> updates
+        current_time[0] = datetime.fromtimestamp(base_boot + 1500, tz=UTC)
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        expected_reboot = datetime.fromtimestamp(base_boot + 360, tz=UTC).isoformat()
+        assert hass.states.get(uptime_state.entity_id).state == expected_reboot  # type: ignore[union-attr]
+
+
+def test_mount_object_id_slug_preserves_live_slugs_and_avoids_collisions() -> None:
+    """Test D5: live mount slugs stay identical and collision cases stay distinct."""
+    from custom_components.firewalla_local.sensor import _mount_object_id_slug
+
+    assert _mount_object_id_slug("/") == "root"
+    assert _mount_object_id_slug("/boot") == "boot"
+    assert _mount_object_id_slug("/boot/efi") == "boot_efi"
+    assert _mount_object_id_slug("/var/lib/docker") == "var_lib_docker"
+    assert _mount_object_id_slug("/log") == "log"
+    assert _mount_object_id_slug("/data") == "data"
+
+    assert _mount_object_id_slug("/a_b") == "a__b"
+    assert _mount_object_id_slug("/a/b") == "a_b"
+    assert _mount_object_id_slug("/root") == "root__mount"
+    assert _mount_object_id_slug("/root__mount") == "root____mount"
+
+    mounts = [
+        "/",
+        "/boot",
+        "/boot/efi",
+        "/var/lib/docker",
+        "/log",
+        "/data",
+        "/a_b",
+        "/a/b",
+        "/root",
+        "/root__mount",
+    ]
+    slugs = [_mount_object_id_slug(m) for m in mounts]
+    assert len(slugs) == len(set(slugs))
+
+
+async def test_gold_port_errors_none_when_any_counter_missing_or_invalid(
+    hass: HomeAssistant,
+) -> None:
+    """Test D6: port errors requires all three counters to be non-negative ints."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-port-err",
+        title="Firewalla Port Errors",
+        data={
+            CONF_LICENSE: "license-port-err",
+            CONF_HOST: "192.0.2.21",
+            CONF_GID: "gid-pe",
+            CONF_EID: "eid-pe",
+            CONF_AID: "aid-pe",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "nicStates": {
+            "eth0": {"carrier": "1", "rxError": 0, "txError": 2, "crcError": 3},
+            "eth1": {"carrier": "1", "rxError": 5, "txError": 0},
+            "eth2": {"carrier": "1", "rxError": 0, "txError": "bad", "crcError": 0},
+            "eth3": {"carrier": "1", "rxError": 0, "txError": True, "crcError": 0},
+            "eth4": {"carrier": "1", "rxError": 0, "txError": 0, "crcError": -1},
+        },
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert (
+        _state_for_unique_suffix(hass, "sensor", "_port_eth0_errors_sensor").state
+        == "5"
+    )
+    for port in ("eth1", "eth2", "eth3", "eth4"):
+        assert (
+            _state_for_unique_suffix(
+                hass, "sensor", f"_port_{port}_errors_sensor"
+            ).state
+            == STATE_UNKNOWN
+        )
+
+
+async def test_dynamic_add_mounts_gold_ports_and_ap_ports_without_duplicates(
+    hass: HomeAssistant,
+) -> None:
+    """Test D7: mounts, Gold ports, and AP ports add on refresh without duplicates."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-d7",
+        title="Firewalla D7",
+        data={
+            CONF_LICENSE: "license-d7",
+            CONF_HOST: "192.0.2.22",
+            CONF_GID: "gid-d7",
+            CONF_EID: "eid-d7",
+            CONF_AID: "aid-d7",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    def _payload(*, extra: bool) -> dict[str, object]:
+        disk_info: list[dict[str, object]] = [{"mount": "/", "capacity": 0.30}]
+        nic_states: dict[str, object] = {
+            "eth0": {
+                "carrier": "1",
+                "speed": "1000",
+                "rxError": 0,
+                "txError": 0,
+                "crcError": 0,
+            }
+        }
+        ap_eths: dict[str, object] = {
+            "eth0": {
+                "connected": True,
+                "linkSpeed": 2500,
+                "txBytes": 100,
+                "rxBytes": 200,
+            }
+        }
+        if extra:
+            disk_info.append({"mount": "/data", "capacity": 0.42})
+            nic_states["eth1"] = {
+                "carrier": "1",
+                "speed": "2500",
+                "rxError": 1,
+                "txError": 2,
+                "crcError": 0,
+            }
+            ap_eths["eth1"] = {
+                "connected": True,
+                "linkSpeed": 1000,
+                "txBytes": 300,
+                "rxBytes": 400,
+            }
+        return {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "sysMetrics": {"diskInfo": disk_info},
+            "nicStates": nic_states,
+            "networkConfig": {
+                "apc": {
+                    "assets": {
+                        "02:00:00:00:01:01": {
+                            "model": "fwap-D",
+                            "sysConfig": {"name": "Lab AP"},
+                        }
+                    }
+                }
+            },
+            "assets": {
+                "02:00:00:00:01:01": {
+                    "eths": ap_eths,
+                }
+            },
+        }
+
+    payload_initial = _payload(extra=False)
+    payload_expanded = _payload(extra=True)
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(
+            side_effect=[
+                payload_initial,
+                payload_expanded,
+                payload_expanded,
+                payload_initial,
+                payload_expanded,
+                payload_expanded,
+            ]
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+        # Initial: only /, eth0, and AP eth0 exist.
+        assert (
+            registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_system_disk_usage_data_sensor"
+            )
+            is None
+        )
+        assert (
+            registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_port_eth1_speed_sensor"
+            )
+            is None
+        )
+        assert (
+            registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, f"{entry.entry_id}_port_eth1_binary_sensor"
+            )
+            is None
+        )
+        assert (
+            registry.async_get_entity_id(
+                "sensor",
+                DOMAIN,
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_speed_sensor",
+            )
+            is None
+        )
+        assert (
+            registry.async_get_entity_id(
+                "binary_sensor",
+                DOMAIN,
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_binary_sensor",
+            )
+            is None
+        )
+
+        # Refresh 2: /data, Gold eth1, and AP eth1 appear without reload.
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        expected_new_uids = [
+            ("sensor", f"{entry.entry_id}_system_disk_usage_data_sensor", "42"),
+            ("sensor", f"{entry.entry_id}_port_eth1_speed_sensor", "2500"),
+            ("sensor", f"{entry.entry_id}_port_eth1_errors_sensor", "3"),
+            ("binary_sensor", f"{entry.entry_id}_port_eth1_binary_sensor", STATE_ON),
+            (
+                "sensor",
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_speed_sensor",
+                "1000",
+            ),
+            (
+                "sensor",
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_tx_bytes_sensor",
+                "300",
+            ),
+            (
+                "sensor",
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_rx_bytes_sensor",
+                "400",
+            ),
+            (
+                "binary_sensor",
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_binary_sensor",
+                STATE_ON,
+            ),
+        ]
+        for domain, uid, expected_state in expected_new_uids:
+            entity_id = registry.async_get_entity_id(domain, DOMAIN, uid)
+            assert entity_id is not None, f"missing {uid}"
+            state = hass.states.get(entity_id)
+            assert state is not None
+            assert state.state == expected_state
+
+        count_after_add = len(
+            er.async_entries_for_config_entry(registry, entry.entry_id)
+        )
+
+        # Refresh 3 (steady) + Refresh 4 (gone) + Refresh 5 (back) -> never duplicates.
+        for _ in range(3):
+            await entry.runtime_data.coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert (
+                len(er.async_entries_for_config_entry(registry, entry.entry_id))
+                == count_after_add
+            )
+
+        # Reload (Refresh 6) -> still no duplicates and states remain populated.
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert (
+            len(er.async_entries_for_config_entry(registry, entry.entry_id))
+            == count_after_add
+        )
+        for domain, uid, expected_state in expected_new_uids:
+            entity_id = registry.async_get_entity_id(domain, DOMAIN, uid)
+            assert entity_id is not None
+            state = hass.states.get(entity_id)
+            assert state is not None and state.state == expected_state
+
+        # Unload removes coordinator listeners.
+        coordinator = entry.runtime_data.coordinator
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert not coordinator._listeners

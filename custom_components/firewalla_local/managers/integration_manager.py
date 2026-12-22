@@ -330,7 +330,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 for key in ("rxError", "txError", "crcError")
                 if (val := normalized_int(raw_state.get(key))) is not None and val >= 0
             ]
-            errors = sum(error_parts) if error_parts else None
+            errors = sum(error_parts) if len(error_parts) == 3 else None
             ports[port_name] = FirewallaSystemPortState(
                 port=port_name,
                 connected=connected,
@@ -3068,6 +3068,24 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 remove_config_entry_id=self.entry.entry_id,
             )
 
+    def _is_entry_owned_identifiers(self, identifiers: set[tuple[str, str]]) -> bool:
+        """Return whether a device's identifiers belong to this config entry."""
+        primary_identifier = self.build_primary_device_identifier()
+        entry_key = primary_identifier[1]
+        tracked_client_prefix = f"{entry_key}_tracked_client_"
+        ap_prefix = f"{entry_key}_ap_"
+        return any(
+            identifier == primary_identifier
+            or (
+                identifier[0] == DOMAIN
+                and (
+                    identifier[1].startswith(tracked_client_prefix)
+                    or identifier[1].startswith(ap_prefix)
+                )
+            )
+            for identifier in identifiers
+        )
+
     def build_ap_device_identifier(self, asset_id: str) -> tuple[str, str]:
         """Build the stable identifier for one AP7 access-point device."""
         return (
@@ -3095,7 +3113,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             self.build_ap_device_identifier(ap.asset_id) for ap in access_points
         }
 
-        wireless_manager = getattr(self.coordinator, "wireless_manager", None)
+        wireless_manager = self.coordinator.wireless_manager
 
         for ap in access_points:
             device_name = self._build_ap_device_name(ap)
@@ -3151,11 +3169,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                             merge_connections={connection},
                         )
 
-        # Prune devices not owned by this reconciler. Each device family
-        # (tracked-client, AP) must explicitly skip the others to avoid
-        # cross-family removal. If a new device family is added, both
-        # prune loops (here and in async_reconcile_tracked_client_devices)
-        # must be updated to skip it.
+        # Only prune AP/switch devices owned by this entry; leave the primary
+        # box device, tracked-client devices, and any foreign devices untouched.
         entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
         ap_prefix = f"{entry_key}_ap_"
         for device in dr.async_entries_for_config_entry(
@@ -3217,7 +3232,15 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         wifi_client_trackers_enabled: bool = False,
         known_host_macs: frozenset[str] = frozenset(),
     ) -> None:
-        """Reconcile picked and automatic Wi-Fi device tracker registry entries."""
+        """Reconcile picked and automatic Wi-Fi device tracker registry entries.
+
+        When an automatic tracker is removed and no entity from this config
+        entry remains on its device, this entry is removed from that device
+        (skipping primary, AP/switch, and tracked-client devices). On Home
+        Assistant 2026.10+ (single config entry per device), removing the sole
+        owner deletes the MAC-only device; on older multi-entry versions, only
+        this entry's link is removed and other entries stay intact.
+        """
         entity_registry = er.async_get(self.coordinator.hass)
         expected_unique_ids = {
             self.build_entity_unique_id(
@@ -3228,6 +3251,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         }
         prefix = f"{self.entry.entry_id}_"
         suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
+        removed_device_ids: set[str] = set()
 
         for entity_entry in er.async_entries_for_config_entry(
             entity_registry,
@@ -3260,7 +3284,36 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             if wifi_client_trackers_enabled and formatted_mac in known_host_macs:
                 continue
 
+            if entity_entry.device_id is not None:
+                removed_device_ids.add(entity_entry.device_id)
             entity_registry.async_remove(entity_entry.entity_id)
+
+        if removed_device_ids:
+            device_registry = dr.async_get(self.coordinator.hass)
+            for device_id in removed_device_ids:
+                device = device_registry.async_get(device_id)
+                if device is None or self.entry.entry_id not in device.config_entries:
+                    continue
+                if self._is_entry_owned_identifiers(device.identifiers):
+                    continue
+                has_remaining_entry_entity = any(
+                    remaining.config_entry_id == self.entry.entry_id
+                    for remaining in er.async_entries_for_device(
+                        entity_registry,
+                        device.id,
+                        include_disabled_entities=True,
+                    )
+                )
+                # Under HA 2026.10+ (single config entry per device), removing
+                # this entry from a MAC-only device deletes the device (HA keeps
+                # its name/area in deleted_devices). Under older multi-entry
+                # HA versions, another integration's config entry stays intact
+                # and only this entry's link is removed.
+                if not has_remaining_entry_entity:
+                    device_registry.async_update_device(
+                        device.id,
+                        remove_config_entry_id=self.entry.entry_id,
+                    )
 
     async def async_reconcile_speed_test_sensor_entities(
         self, wan_uuids: tuple[str, ...]
