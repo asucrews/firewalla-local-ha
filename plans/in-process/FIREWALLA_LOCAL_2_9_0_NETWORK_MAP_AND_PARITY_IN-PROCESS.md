@@ -141,4 +141,18 @@ T8 (coordinator): merge, tag 2.9.0, zip, release.
 
 ## Review log
 
+- 2026-12-22 CP1 (T1–T3, 046fbc2..69f7d48). Pre-review (Sonnet): PASS, 0 blocking. Review (Opus,
+  Codex fallback): APPROVED, 0 blocking; pytest 793 passed. Accepted change outside the allowed
+  list: both device-prune loops now delete only this entry's own tracked-client / AP devices
+  (auto trackers link the entry to foreign devices sharing a MAC; the old loops would have
+  stripped those). Follow-ups:
+  - When reconcile removes an auto tracker whose device is foreign with no other Firewalla
+    entities, also unlink the config entry from that device (today it stays listed, harmless).
+  - Unpicking a MAC that is still on Wi-Fi re-creates its tracker as auto, maybe with a new
+    entity ID (not possible live: nothing picked).
+  - V3: confirm an offline Wi-Fi client goes `not_home` (depends on Firewalla dropping staInfo).
+  - D1: if another integration later registers a device with an AP/switch MAC, HA merges it
+    into the Firewalla device. Watch in V3.
+  - Nits: stale comment above the AP prune loop; defensive getattr for wireless_manager.
+
 ## Done
