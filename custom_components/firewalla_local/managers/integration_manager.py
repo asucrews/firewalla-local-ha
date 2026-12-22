@@ -33,6 +33,7 @@ from ..const import (
     PLATFORM_SENSOR,
     PLATFORM_SWITCH,
 )
+from ..coordinator import get_enabled_wifi_client_trackers
 from ..helpers.device_registry import via_device_kwargs
 from ..models import (
     FirewallaApplianceIdentityInput,
@@ -3046,6 +3047,17 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
 
         entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
         tracked_client_prefix = f"{entry_key}_tracked_client_"
+        wifi_client_trackers_enabled = get_enabled_wifi_client_trackers(
+            self.entry.options
+        )
+        wireless_manager = getattr(self.coordinator, "wireless_manager", None)
+        entity_registry = (
+            er.async_get(self.coordinator.hass)
+            if wifi_client_trackers_enabled and wireless_manager is not None
+            else None
+        )
+        tracker_prefix = f"{self.entry.entry_id}_"
+        tracker_suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
         for device in dr.async_entries_for_config_entry(
             device_registry, self.entry.entry_id
         ):
@@ -3063,10 +3075,54 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 for identifier in device.identifiers
             ):
                 continue
+            if entity_registry is not None and wireless_manager is not None:
+                for entity_entry in er.async_entries_for_device(
+                    entity_registry,
+                    device.id,
+                    include_disabled_entities=True,
+                ):
+                    if (
+                        entity_entry.config_entry_id != self.entry.entry_id
+                        or entity_entry.domain != PLATFORM_DEVICE_TRACKER
+                        or entity_entry.platform != DOMAIN
+                        or not entity_entry.unique_id.startswith(tracker_prefix)
+                        or not entity_entry.unique_id.endswith(tracker_suffix)
+                    ):
+                        continue
+                    entry_mac = entity_entry.unique_id[
+                        len(tracker_prefix) : -len(tracker_suffix)
+                    ]
+                    if (
+                        entry_mac
+                        and wireless_manager.get_matched_sta_connection(entry_mac)
+                        is not None
+                    ):
+                        entity_registry.async_update_entity(
+                            entity_entry.entity_id,
+                            device_id=None,
+                        )
             device_registry.async_update_device(
                 device.id,
                 remove_config_entry_id=self.entry.entry_id,
             )
+
+    def _is_entry_owned_identifiers(self, identifiers: set[tuple[str, str]]) -> bool:
+        """Return whether a device's identifiers belong to this config entry."""
+        primary_identifier = self.build_primary_device_identifier()
+        entry_key = primary_identifier[1]
+        tracked_client_prefix = f"{entry_key}_tracked_client_"
+        ap_prefix = f"{entry_key}_ap_"
+        return any(
+            identifier == primary_identifier
+            or (
+                identifier[0] == DOMAIN
+                and (
+                    identifier[1].startswith(tracked_client_prefix)
+                    or identifier[1].startswith(ap_prefix)
+                )
+            )
+            for identifier in identifiers
+        )
 
     def build_ap_device_identifier(self, asset_id: str) -> tuple[str, str]:
         """Build the stable identifier for one AP7 access-point device."""
@@ -3228,6 +3284,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         }
         prefix = f"{self.entry.entry_id}_"
         suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
+        removed_device_ids: set[str] = set()
 
         for entity_entry in er.async_entries_for_config_entry(
             entity_registry,
@@ -3260,7 +3317,31 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             if wifi_client_trackers_enabled and formatted_mac in known_host_macs:
                 continue
 
+            if entity_entry.device_id is not None:
+                removed_device_ids.add(entity_entry.device_id)
             entity_registry.async_remove(entity_entry.entity_id)
+
+        if removed_device_ids:
+            device_registry = dr.async_get(self.coordinator.hass)
+            for device_id in removed_device_ids:
+                device = device_registry.async_get(device_id)
+                if device is None or self.entry.entry_id not in device.config_entries:
+                    continue
+                if self._is_entry_owned_identifiers(device.identifiers):
+                    continue
+                has_remaining_entry_entity = any(
+                    remaining.config_entry_id == self.entry.entry_id
+                    for remaining in er.async_entries_for_device(
+                        entity_registry,
+                        device.id,
+                        include_disabled_entities=True,
+                    )
+                )
+                if not has_remaining_entry_entity:
+                    device_registry.async_update_device(
+                        device.id,
+                        remove_config_entry_id=self.entry.entry_id,
+                    )
 
     async def async_reconcile_speed_test_sensor_entities(
         self, wan_uuids: tuple[str, ...]
