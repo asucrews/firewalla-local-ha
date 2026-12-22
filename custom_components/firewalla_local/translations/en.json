@@ -415,6 +415,35 @@
           }
         }
       },
+      "switch_status": {
+        "name": "Switch Status",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "switch_name": {
+            "name": "Switch name"
+          },
+          "switch_model": {
+            "name": "Switch model"
+          },
+          "firmware_version": {
+            "name": "Firmware version"
+          },
+          "ip_address": {
+            "name": "IP address"
+          },
+          "ports": {
+            "name": "Ports"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_switch_status": "Shows whether the Firewalla switch is available and exposes its status"
+            }
+          }
+        }
+      },
       "network": {
         "name": "{network_kind} {network_name} Status",
         "state_attributes": {

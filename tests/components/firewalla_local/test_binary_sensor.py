@@ -63,6 +63,11 @@ from custom_components.firewalla_local.const import (
     ATTR_SSID_PAUSED,
     ATTR_SSID_VLAN_ID,
     ATTR_SSID_WPA3,
+    ATTR_SWITCH_FIRMWARE_VERSION,
+    ATTR_SWITCH_IP_ADDRESS,
+    ATTR_SWITCH_MODEL,
+    ATTR_SWITCH_NAME,
+    ATTR_SWITCH_PORTS,
     ATTR_SYSTEM_BLUETOOTH_MAC,
     ATTR_SYSTEM_PORTS,
     ATTR_SYSTEM_TIMEZONE,
@@ -101,6 +106,7 @@ from custom_components.firewalla_local.const import (
     CONF_SYMMETRIC_KEY,
     CONF_WATCHED_DEVICES,
     DOMAIN,
+    TRANS_KEY_PURPOSE_SWITCH_STATUS,
     TRANS_KEY_PURPOSE_WATCHED_DEVICE_CONNECTIVITY,
 )
 from custom_components.firewalla_local.helpers.device_registry import (
@@ -2719,3 +2725,163 @@ async def test_ap_health_binary_sensor_skips_switches_keeps_status_and_reconcile
         f"{entry.entry_id}_ap_02:00:00:00:03:01_system_status_binary_sensor"
         not in remaining_uids
     )
+
+
+async def test_switch_status_binary_sensor_renames_and_keeps_identity(
+    hass: HomeAssistant,
+) -> None:
+    """Test switch status uses Switch Status, keeps IDs, and omits AP attrs."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    # Pre-register switch 1 as it existed in 2.6.1 (under *_ap_status).
+    registry = er.async_get(hass)
+    existing_uid = f"{entry.entry_id}_ap_02:00:00:00:02:01_system_status_binary_sensor"
+    registry.async_get_or_create(
+        "binary_sensor",
+        DOMAIN,
+        existing_uid,
+        config_entry=entry,
+        suggested_object_id="core_switch_ap_status",
+    )
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-F",
+                        "sysConfig": {
+                            "name": "Lab AP",
+                            "channel": {"2g": "1", "5g": "36", "6g": "5"},
+                            "txPower": {"2g": 12, "5g": 16, "6g": 20},
+                            "led": "on",
+                            "country": "US",
+                            "meshMode": "mesh",
+                            "timezone": "UTC",
+                            "pauseWifi": False,
+                            "disableAcl": False,
+                        },
+                    },
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "ver": "0.6.35",
+                        "iVer": "1.11.2",
+                        "ip": "192.0.2.20",
+                        "sysConfig": {"name": "Core Switch", "timezone": "UTC"},
+                        "switchSysConfig": {
+                            "portSettings": {
+                                "10": {"pvid": 10, "untagged": [10], "tagged": []},
+                                "2": {"pvid": 1, "untagged": [1], "tagged": [10]},
+                            }
+                        },
+                    },
+                    "02:00:00:00:03:01": {
+                        "model": "fwsw-B",
+                        "ver": "0.6.35",
+                        "ip": "192.0.2.21",
+                        "sysConfig": {"name": "Desk Switch"},
+                    },
+                }
+            }
+        },
+        "assets": {
+            "02:00:00:00:01:01": {
+                "healthy": "Healthy",
+                "version": "1.2.3",
+                "backhaulState": "wired",
+            }
+        },
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    # Existing switch kept its 2.6.1 entity_id and unique_id, and changed name/attrs.
+    sw1_entry = registry.async_get_entity_id("binary_sensor", DOMAIN, existing_uid)
+    assert sw1_entry == "binary_sensor.core_switch_ap_status"
+    sw1_reg = registry.async_get(sw1_entry)
+    assert sw1_reg is not None
+    assert sw1_reg.translation_key == "switch_status"
+
+    sw1_state = hass.states.get("binary_sensor.core_switch_ap_status")
+    assert sw1_state is not None
+    assert sw1_state.state == STATE_ON
+    assert sw1_state.name == "Core Switch Switch Status"
+    assert sw1_state.attributes[ATTR_PURPOSE] == TRANS_KEY_PURPOSE_SWITCH_STATUS
+    assert sw1_state.attributes[ATTR_INTEGRATION] == DOMAIN
+    assert sw1_state.attributes[ATTR_SWITCH_NAME] == "Core Switch"
+    assert sw1_state.attributes[ATTR_SWITCH_MODEL] == "fwsw-B"
+    assert sw1_state.attributes[ATTR_SWITCH_FIRMWARE_VERSION] == "0.6.35"
+    assert sw1_state.attributes[ATTR_SWITCH_IP_ADDRESS] == "192.0.2.20"
+    assert sw1_state.attributes[ATTR_SWITCH_PORTS] == [2, 10]
+    assert "iVer" not in sw1_state.attributes
+    assert "iver" not in sw1_state.attributes
+    for ap_only_attr in (
+        ATTR_AP_NAME,
+        ATTR_AP_MODEL,
+        ATTR_AP_CHANNEL_2G,
+        ATTR_AP_CHANNEL_5G,
+        ATTR_AP_CHANNEL_6G,
+        ATTR_AP_LED,
+        ATTR_AP_TX_POWER,
+        ATTR_AP_TX_POWER_2G,
+        ATTR_AP_CHANNEL_WIDTH_2G,
+        ATTR_AP_COUNTRY,
+        ATTR_AP_MESH_MODE,
+        ATTR_AP_TIMEZONE,
+        ATTR_AP_PAUSE_WIFI,
+        ATTR_AP_DISABLE_ACL,
+        ATTR_AP_CLIENT_COUNT,
+        ATTR_AP_BACKHAUL_STATE,
+        ATTR_AP_HEALTHY_SINCE,
+        ATTR_AP_HEALTHY_SINCE_TIMESTAMP,
+        ATTR_AP_UPSTREAM_RSSI,
+        ATTR_AP_UPSTREAM_RX_RATE,
+        ATTR_AP_UPSTREAM_TX_RATE,
+    ):
+        assert ap_only_attr not in sw1_state.attributes
+
+    # Second switch (no portSettings) also gets Switch Status and empty ports list.
+    sw2_uid = f"{entry.entry_id}_ap_02:00:00:00:03:01_system_status_binary_sensor"
+    sw2_entity_id = registry.async_get_entity_id("binary_sensor", DOMAIN, sw2_uid)
+    assert sw2_entity_id is not None
+    sw2_state = hass.states.get(sw2_entity_id)
+    assert sw2_state is not None
+    assert sw2_state.state == STATE_ON
+    assert sw2_state.name == "Desk Switch Switch Status"
+    assert sw2_state.attributes[ATTR_SWITCH_PORTS] == []
+
+    # AP status entity is unchanged.
+    ap_state = hass.states.get("binary_sensor.lab_ap_ap_status")
+    assert ap_state is not None
+    assert ap_state.state == STATE_ON
+    assert ap_state.name == "Lab AP AP Status"
+    assert ap_state.attributes[ATTR_AP_NAME] == "Lab AP"
+    assert ap_state.attributes[ATTR_AP_MODEL] == "fwap-F"
+    assert ATTR_SWITCH_NAME not in ap_state.attributes
+    assert ATTR_SWITCH_IP_ADDRESS not in ap_state.attributes

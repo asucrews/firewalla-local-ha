@@ -72,6 +72,11 @@ from .const import (
     ATTR_SSID_PAUSED,
     ATTR_SSID_VLAN_ID,
     ATTR_SSID_WPA3,
+    ATTR_SWITCH_FIRMWARE_VERSION,
+    ATTR_SWITCH_IP_ADDRESS,
+    ATTR_SWITCH_MODEL,
+    ATTR_SWITCH_NAME,
+    ATTR_SWITCH_PORTS,
     ATTR_SYSTEM_BLUETOOTH_MAC,
     ATTR_SYSTEM_BOOT_COMPLETE,
     ATTR_SYSTEM_BOX_IMAGE_CODENAME,
@@ -137,6 +142,7 @@ from .const import (
     TRANS_KEY_ENTITY_BINARY_SENSOR_AP_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_NETWORK,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SSID,
+    TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SYSTEM_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_WAN_FAILOVER,
     TRANS_KEY_ENTITY_BINARY_SENSOR_WATCHED_DEVICE,
@@ -145,6 +151,7 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_STATUS,
     TRANS_KEY_PURPOSE_NETWORK,
     TRANS_KEY_PURPOSE_SSID,
+    TRANS_KEY_PURPOSE_SWITCH_STATUS,
     TRANS_KEY_PURPOSE_SYSTEM_BOOT_STATUS,
     TRANS_KEY_PURPOSE_WAN_FAILOVER,
     TRANS_KEY_PURPOSE_WATCHED_DEVICE_CONNECTIVITY,
@@ -492,18 +499,29 @@ class _FirewallaAccessPointBinarySensor(FirewallaEntity, BinarySensorEntity):
 
 
 class FirewallaAccessPointStatusBinarySensor(_FirewallaAccessPointBinarySensor):
-    """Expose one AP7 access-point system-status binary sensor surface."""
+    """Expose one AP7 access-point or Firewalla switch status binary sensor."""
 
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_translation_key = TRANS_KEY_ENTITY_BINARY_SENSOR_AP_STATUS
 
     def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
-        """Initialize one access-point status binary sensor."""
+        """Initialize one access-point or switch status binary sensor."""
         super().__init__(entry, asset_id)
+        self._is_switch = self.wireless_manager.is_switch(asset_id)
+        if self._is_switch:
+            self._attr_translation_key = TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_STATUS
         self._attr_unique_id = self.integration_manager.build_entity_unique_id(
             object_id=f"ap_{asset_id}_system_status",
             suffix=ENTITY_SUFFIX_BINARY_SENSOR,
         )
+
+    @property
+    def _is_switch_asset(self) -> bool:
+        """Return whether this entity represents a Firewalla switch."""
+        ap = self._ap
+        if ap is not None:
+            return ap.is_switch()
+        return self._is_switch
 
     @property
     def _ap_status(self) -> FirewallaAccessPointStatus | None:
@@ -512,12 +530,28 @@ class FirewallaAccessPointStatusBinarySensor(_FirewallaAccessPointBinarySensor):
 
     @property
     def is_on(self) -> bool | None:
-        """Return whether access-point status data is currently available."""
+        """Return whether access-point or switch status data is currently available."""
+        if self._is_switch_asset:
+            return self._ap is not None
         return self._ap_status is not None
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
-        """Return stable access-point status metadata attributes."""
+        """Return stable access-point or switch status metadata attributes."""
+        if self._is_switch_asset:
+            ap = self._ap
+            return {
+                **self.build_state_attributes(TRANS_KEY_PURPOSE_SWITCH_STATUS),
+                ATTR_SWITCH_NAME: ap.name if ap is not None else None,
+                ATTR_SWITCH_MODEL: ap.model if ap is not None else None,
+                ATTR_SWITCH_FIRMWARE_VERSION: (
+                    ap.firmware_version if ap is not None else None
+                ),
+                ATTR_SWITCH_IP_ADDRESS: ap.ip_address if ap is not None else None,
+                ATTR_SWITCH_PORTS: (
+                    [port.port for port in ap.port_settings] if ap is not None else None
+                ),
+            }
         ap_status = self._ap_status
         return {
             **self.build_state_attributes(TRANS_KEY_PURPOSE_AP_STATUS),
