@@ -122,4 +122,15 @@ T5 (coordinator, after CP1 approval): merge to `main`, tag `2.7.0`, build and at
 
 ## Review log
 
+- 2026-12-22 CP1 (8435065..b665632). Pre-review (Sonnet): PASS, 0 blocking. Review (Opus, Codex
+  fallback): APPROVED, 0 blocking. ruff, mypy clean; pytest 783 passed. Follow-ups (non-blocking):
+  - Cache the network-name lookup once per refresh instead of per attribute build.
+  - V3: confirm `port_<n>_network` resolves on every live port (inventory drops bridge-member
+    VLAN interfaces; a lanUid pointing at one would give None).
+  - Port keys "02" and "2" would both map to port 2 (not seen live).
+  - Dynamic `port_<n>_*` attributes have no en.json entries (vocabulary test forbids keys without
+    ATTR_ constants); documented in USER_GUIDE instead. Accepted.
+  - README.md does not mention switch status yet.
+  - New installs get `..._switch_status` entity IDs; upgraded installs keep `..._ap_status`.
+
 ## Done
