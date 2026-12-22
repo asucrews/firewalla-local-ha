@@ -31,6 +31,11 @@ from .const import (
     ATTR_ALARM_PENDING_COUNT,
     ATTR_AP_LOAD_5M,
     ATTR_AP_LOAD_15M,
+    ATTR_BLOCKED_DESTINATIONS_BY_CATEGORY,
+    ATTR_BLOCKED_DESTINATIONS_HOST_COUNT,
+    ATTR_BLOCKED_INBOUND_REGION_COUNT,
+    ATTR_BLOCKED_INBOUND_TOP_REGIONS,
+    ATTR_BLOCKED_WINDOW_START,
     ATTR_INTERNET_QUALITY_PING_LATENCY,
     ATTR_INTERNET_QUALITY_PING_LATENCY_MAX,
     ATTR_INTERNET_QUALITY_PING_LATENCY_MEDIAN,
@@ -62,6 +67,7 @@ from .const import (
     ATTR_SPEED_TEST_VENDOR,
     ATTR_SPEED_TEST_WAN_NAME,
     ATTR_SPEED_TEST_WAN_UUID,
+    ATTR_UPNP_MAPPINGS,
     ATTR_WAN_DATA_PLAN_RESET_DAY,
     ATTR_WATCHED_USER_APP_USAGE_BY_APP,
     ATTR_WATCHED_USER_ASSOCIATED_HOST_COUNT,
@@ -70,6 +76,8 @@ from .const import (
     ATTR_WATCHED_USER_LAST_ACTIVE,
     ATTR_WATCHED_USER_LAST_ACTIVE_TIMESTAMP,
     ATTR_WATCHED_USER_UNIQUE_USAGE_TODAY,
+    ATTR_WEAK_PASSWORDS_HOSTS_SCANNED,
+    ATTR_WEAK_PASSWORDS_WEAK_HOSTS,
     ENTITY_SUFFIX_SENSOR,
     MANUFACTURER,
     TRANS_KEY_ENTITY_SENSOR_ALARM_COUNT,
@@ -89,6 +97,9 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_MAC,
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_SPEED,
     TRANS_KEY_ENTITY_SENSOR_AP_UPTIME,
+    TRANS_KEY_ENTITY_SENSOR_BLOCKED_DESTINATIONS_24H,
+    TRANS_KEY_ENTITY_SENSOR_BLOCKED_INBOUND_24H,
+    TRANS_KEY_ENTITY_SENSOR_LAST_WEAK_PASSWORD_SCAN,
     TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_7D,
     TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_24H,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_RX_BYTES,
@@ -102,6 +113,7 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_LINK_DROPS,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_SPEED,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME,
+    TRANS_KEY_ENTITY_SENSOR_UPNP_MAPPINGS,
     TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN,
     TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN_USED,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_LATENCY,
@@ -113,6 +125,7 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_TOTAL,
     TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_UPLOAD,
     TRANS_KEY_ENTITY_SENSOR_WATCHED_USER_TODAY_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_WEAK_PASSWORDS,
     TRANS_KEY_PURPOSE_ALARM_ACTIVITY,
     TRANS_KEY_PURPOSE_AP_ACTIVE_CONNECTIONS,
     TRANS_KEY_PURPOSE_AP_CHANNEL_UTILIZATION,
@@ -128,7 +141,10 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_UPLINK_MAC,
     TRANS_KEY_PURPOSE_AP_UPLINK_SPEED,
     TRANS_KEY_PURPOSE_AP_UPTIME,
+    TRANS_KEY_PURPOSE_BLOCKED_DESTINATIONS_24H,
+    TRANS_KEY_PURPOSE_BLOCKED_INBOUND_24H,
     TRANS_KEY_PURPOSE_INTERNET_QUALITY,
+    TRANS_KEY_PURPOSE_LAST_WEAK_PASSWORD_SCAN,
     TRANS_KEY_PURPOSE_NEW_HOSTS,
     TRANS_KEY_PURPOSE_SPEED_TEST,
     TRANS_KEY_PURPOSE_SSID_CLIENTS,
@@ -141,10 +157,12 @@ from .const import (
     TRANS_KEY_PURPOSE_SYSTEM_PORT_LINK_DROPS,
     TRANS_KEY_PURPOSE_SYSTEM_PORT_SPEED,
     TRANS_KEY_PURPOSE_SYSTEM_UPTIME,
+    TRANS_KEY_PURPOSE_UPNP_MAPPINGS,
     TRANS_KEY_PURPOSE_WAN_DATA_PLAN,
     TRANS_KEY_PURPOSE_WAN_DATA_PLAN_USED,
     TRANS_KEY_PURPOSE_WAN_USAGE,
     TRANS_KEY_PURPOSE_WATCHED_USER_USAGE,
+    TRANS_KEY_PURPOSE_WEAK_PASSWORDS,
     TRANS_PLACEHOLDER_BAND,
     TRANS_PLACEHOLDER_MOUNT,
     TRANS_PLACEHOLDER_PORT,
@@ -324,6 +342,11 @@ async def async_setup_entry(
             FirewallaAlarmCountSensor(entry),
             FirewallaNewHosts24hSensor(entry),
             FirewallaNewHosts7dSensor(entry),
+            FirewallaWeakPasswordsSensor(entry),
+            FirewallaLastWeakPasswordScanSensor(entry),
+            FirewallaBlockedDestinations24hSensor(entry),
+            FirewallaBlockedInbound24hSensor(entry),
+            FirewallaUpnpMappingsSensor(entry),
             *system_health_entities,
             *system_port_entities,
             *speed_test_entities,
@@ -445,6 +468,199 @@ class FirewallaNewHosts7dSensor(_FirewallaNewHostsSensor):
             object_id="new_hosts_7d",
             translation_key=TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_7D,
         )
+
+
+class FirewallaWeakPasswordsSensor(FirewallaEntity, SensorEntity):
+    """Expose count of hosts with weak passwords in the latest completed scan."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_WEAK_PASSWORDS
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the weak-passwords sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="weak_passwords",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return count of weak-password hosts in the newest completed scan task."""
+        summary = self.integration_manager.get_weak_password_scan_summary()
+        return summary.weak_count if summary is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return scanned host count and capped list of weak host names."""
+        summary = self.integration_manager.get_weak_password_scan_summary()
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_WEAK_PASSWORDS),
+            ATTR_WEAK_PASSWORDS_HOSTS_SCANNED: (
+                summary.hosts_scanned if summary is not None else None
+            ),
+            ATTR_WEAK_PASSWORDS_WEAK_HOSTS: (
+                list(summary.weak_hosts) if summary is not None else None
+            ),
+        }
+
+
+class FirewallaLastWeakPasswordScanSensor(FirewallaEntity, SensorEntity):
+    """Expose completion timestamp of the last weak-password scan."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_LAST_WEAK_PASSWORD_SCAN
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the last-weak-password-scan diagnostic timestamp sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="last_weak_password_scan",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return UTC completion timestamp of the last weak-password scan."""
+        return self.integration_manager.get_last_weak_password_scan_at()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(TRANS_KEY_PURPOSE_LAST_WEAK_PASSWORD_SCAN)
+
+
+class FirewallaBlockedDestinations24hSensor(FirewallaEntity, SensorEntity):
+    """Expose blocked outbound destinations over the latest 24-hour window."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_BLOCKED_DESTINATIONS_24H
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the blocked-destinations 24h sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="blocked_destinations_24h",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return total blocked destinations in the newest 24h rollup."""
+        summary = self.integration_manager.get_blocked_destinations_24h_summary()
+        return summary.total_destinations if summary is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return host count, category breakdown, and window start."""
+        summary = self.integration_manager.get_blocked_destinations_24h_summary()
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_BLOCKED_DESTINATIONS_24H),
+            ATTR_BLOCKED_DESTINATIONS_HOST_COUNT: (
+                summary.host_count if summary is not None else None
+            ),
+            ATTR_BLOCKED_DESTINATIONS_BY_CATEGORY: (
+                {
+                    key: {
+                        "destinations": category.destinations,
+                        "host_count": category.host_count,
+                    }
+                    for key, category in summary.by_category.items()
+                }
+                if summary is not None
+                else None
+            ),
+            ATTR_BLOCKED_WINDOW_START: (
+                summary.window_start if summary is not None else None
+            ),
+        }
+
+
+class FirewallaBlockedInbound24hSensor(FirewallaEntity, SensorEntity):
+    """Expose blocked inbound attempts over the latest 24-hour window."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_BLOCKED_INBOUND_24H
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the blocked-inbound 24h sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="blocked_inbound_24h",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return total blocked inbound attempts in the newest 24h rollup."""
+        summary = self.integration_manager.get_blocked_inbound_24h_summary()
+        return summary.total_count if summary is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return region count, top 5 regions, and window start."""
+        summary = self.integration_manager.get_blocked_inbound_24h_summary()
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_BLOCKED_INBOUND_24H),
+            ATTR_BLOCKED_INBOUND_REGION_COUNT: (
+                summary.region_count if summary is not None else None
+            ),
+            ATTR_BLOCKED_INBOUND_TOP_REGIONS: (
+                [
+                    {"region": item.region, "count": item.count}
+                    for item in summary.top_regions
+                ]
+                if summary is not None
+                else None
+            ),
+            ATTR_BLOCKED_WINDOW_START: (
+                summary.window_start if summary is not None else None
+            ),
+        }
+
+
+class FirewallaUpnpMappingsSensor(FirewallaEntity, SensorEntity):
+    """Expose count of enabled UPnP port mappings."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_UPNP_MAPPINGS
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the UPnP mappings sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="upnp_mappings",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return count of enabled UPnP mappings."""
+        summary = self.integration_manager.get_upnp_mappings_summary()
+        return summary.enabled_count if summary is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return capped list of enabled UPnP mapping dicts."""
+        summary = self.integration_manager.get_upnp_mappings_summary()
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_UPNP_MAPPINGS),
+            ATTR_UPNP_MAPPINGS: (
+                [
+                    {
+                        "protocol": mapping.protocol,
+                        "public_port": mapping.public_port,
+                        "private_ip": mapping.private_ip,
+                        "private_port": mapping.private_port,
+                        "description": mapping.description,
+                    }
+                    for mapping in summary.mappings
+                ]
+                if summary is not None
+                else None
+            ),
+        }
 
 
 class _FirewallaSystemHealthSensor(FirewallaEntity, SensorEntity):

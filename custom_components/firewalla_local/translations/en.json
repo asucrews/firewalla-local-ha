@@ -1366,6 +1366,103 @@
           }
         }
       },
+      "weak_passwords": {
+        "name": "Weak passwords",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_weak_passwords": "Shows hosts with weak passwords found in the latest completed scan"
+            }
+          },
+          "hosts_scanned": {
+            "name": "Hosts scanned"
+          },
+          "weak_hosts": {
+            "name": "Weak hosts"
+          }
+        }
+      },
+      "last_weak_password_scan": {
+        "name": "Last weak-password scan",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_last_weak_password_scan": "Shows when the last weak-password scan completed"
+            }
+          }
+        }
+      },
+      "blocked_destinations_24h": {
+        "name": "Blocked destinations (24 h)",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_blocked_destinations_24h": "Shows blocked outbound destinations over the latest 24-hour aggregation window"
+            }
+          },
+          "host_count": {
+            "name": "Host count"
+          },
+          "by_category": {
+            "name": "By category"
+          },
+          "window_start": {
+            "name": "Window start"
+          }
+        }
+      },
+      "blocked_inbound_24h": {
+        "name": "Blocked inbound (24 h)",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_blocked_inbound_24h": "Shows blocked inbound connection attempts over the latest 24-hour window"
+            }
+          },
+          "region_count": {
+            "name": "Region count"
+          },
+          "top_regions": {
+            "name": "Top regions"
+          },
+          "window_start": {
+            "name": "Window start"
+          }
+        }
+      },
+      "upnp_mappings": {
+        "name": "UPnP mappings",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_upnp_mappings": "Shows enabled UPnP port mappings discovered by the Firewalla box"
+            }
+          },
+          "mappings": {
+            "name": "Mappings"
+          }
+        }
+      },
       "watched_user_today_usage": {
         "name": "{user_name} Usage",
         "state_attributes": {

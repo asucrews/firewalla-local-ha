@@ -18,6 +18,21 @@
       "new_hosts_7d": {
         "default": "mdi:lan-connect"
       },
+      "weak_passwords": {
+        "default": "mdi:lock-alert-outline"
+      },
+      "last_weak_password_scan": {
+        "default": "mdi:clock-check-outline"
+      },
+      "blocked_destinations_24h": {
+        "default": "mdi:shield-off-outline"
+      },
+      "blocked_inbound_24h": {
+        "default": "mdi:shield-lock-outline"
+      },
+      "upnp_mappings": {
+        "default": "mdi:lan-pending"
+      },
       "wan_speed_test_download": {
         "default": "mdi:download-network"
       },

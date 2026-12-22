@@ -654,6 +654,70 @@ class FirewallaWanDataPlan:
 
 
 @dataclass(slots=True, frozen=True)
+class FirewallaWeakPasswordScanSummary:
+    """Normalized summary of the newest completed weak-password scan task."""
+
+    weak_count: int
+    hosts_scanned: int
+    weak_hosts: tuple[str, ...]
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaBlockedDestinationsCategory:
+    """Normalized per-category blocked destinations summary for one 24h window."""
+
+    destinations: int
+    host_count: int | None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaBlockedDestinationsSummary:
+    """Normalized 24-hour blocked destinations rollup from recentBlockStatsAggr."""
+
+    total_destinations: int
+    host_count: int | None
+    by_category: dict[str, FirewallaBlockedDestinationsCategory]
+    window_start: str | None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaBlockedInboundRegion:
+    """Normalized inbound block count for one source region."""
+
+    region: str
+    count: int
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaBlockedInboundSummary:
+    """Normalized 24-hour blocked inbound rollup from dailyInboundBlockStats."""
+
+    total_count: int
+    region_count: int | None
+    top_regions: tuple[FirewallaBlockedInboundRegion, ...]
+    window_start: str | None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaUpnpMapping:
+    """Normalized enabled UPnP port mapping from scan.upnp."""
+
+    protocol: str | None
+    public_port: int | None
+    private_ip: str | None
+    private_port: int | None
+    description: str | None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaUpnpSummary:
+    """Normalized summary of enabled UPnP port mappings."""
+
+    enabled_count: int
+    mappings: tuple[FirewallaUpnpMapping, ...]
+
+
+@dataclass(slots=True, frozen=True)
 class FirewallaWanEventFailure:
     """One normalized WAN-event failure target."""
 
