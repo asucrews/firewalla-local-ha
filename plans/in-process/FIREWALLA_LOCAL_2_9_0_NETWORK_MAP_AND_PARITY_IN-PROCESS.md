@@ -154,5 +154,12 @@ T8 (coordinator): merge, tag 2.9.0, zip, release.
   - D1: if another integration later registers a device with an AP/switch MAC, HA merges it
     into the Firewalla device. Watch in V3.
   - Nits: stale comment above the AP prune loop; defensive getattr for wireless_manager.
+- 2026-12-22 CP2 (T4–T7, 0fc8de9..6796fbe). Pre-review (Sonnet): PASS, 0 blocking. Review (Opus,
+  Codex fallback): APPROVED, 0 blocking; pytest 798 passed. Follow-ups:
+  - Gold Uptime can flip by one minute (refresh time taken after the extra usage calls).
+  - Mount slug collisions (`/` vs `/root`, `_` vs `/`); synthetic only.
+  - Port errors total should be None unless all three counters parse.
+  - Mounts/ports appearing after setup need a reload (same as AP bands).
+  - USER_GUIDE AP section: Free storage and Uplink MAC bullets mis-indented under Port.
 
 ## Done
