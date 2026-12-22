@@ -921,3 +921,39 @@ def test_client_counts_return_none_without_stainfo_even_when_ap_is_live() -> Non
     assert manager.get_ap_band_client_count("ap-1", "2g") == 0
     assert manager.get_ssid_client_count("TestNet") == 1
     assert manager.get_ssid_client_count("OtherNet") == 0
+
+
+def test_switch_port_settings_deduplicates_keys_for_same_port() -> None:
+    """Test duplicate port keys keep str(port) when present, else first sorted key."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Core Switch"},
+                        "switchSysConfig": {
+                            "portSettings": {
+                                "02": {"pvid": 99, "app": {"lanUid": "net-wrong"}},
+                                "2": {"pvid": 1, "app": {"lanUid": "net-exact"}},
+                                " 2": {"pvid": 88, "app": {"lanUid": "net-space"}},
+                                "05": {"pvid": 55, "app": {"lanUid": "net-05"}},
+                                "005": {"pvid": 5, "app": {"lanUid": "net-005"}},
+                            }
+                        },
+                    }
+                }
+            }
+        }
+    }
+
+    manager.handle_refresh(payload)
+
+    sw = manager.get_access_point("02:00:00:00:02:01")
+    assert sw is not None
+    assert [p.port for p in sw.port_settings] == [2, 5]
+    assert sw.port_settings[0].pvid == 1
+    assert sw.port_settings[0].lan_uid == "net-exact"
+    assert sw.port_settings[1].pvid == 5
+    assert sw.port_settings[1].lan_uid == "net-005"

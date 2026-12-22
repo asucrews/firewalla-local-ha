@@ -586,10 +586,9 @@ class FirewallaAccessPointStatusBinarySensor(_FirewallaAccessPointBinarySensor):
                 ),
             }
             if ap is not None and ap.port_settings:
-                network_names_by_uuid = {
-                    network.uuid: network.name
-                    for network in self.integration_manager.get_networks()
-                }
+                network_names_by_uuid = (
+                    self.integration_manager.get_network_names_by_uuid()
+                )
                 for port_setting in ap.port_settings:
                     port_num = port_setting.port
                     attributes[f"port_{port_num}_pvid"] = port_setting.pvid

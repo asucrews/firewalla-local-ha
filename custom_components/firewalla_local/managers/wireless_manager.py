@@ -661,11 +661,12 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         if not isinstance(raw_port_settings, dict):
             return ()
 
-        ports: list[FirewallaSwitchPortSetting] = []
-        for raw_port_key, raw_port_value in raw_port_settings.items():
-            if not isinstance(raw_port_key, str) or not isinstance(
-                raw_port_value, dict
-            ):
+        ports_by_num: dict[int, tuple[str, FirewallaSwitchPortSetting]] = {}
+        for raw_port_key in sorted(
+            key for key in raw_port_settings if isinstance(key, str)
+        ):
+            raw_port_value = raw_port_settings[raw_port_key]
+            if not isinstance(raw_port_value, dict):
                 continue
             stripped_key = raw_port_key.strip()
             if not stripped_key.isascii() or not stripped_key.isdigit():
@@ -677,17 +678,19 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 if isinstance(raw_app, dict)
                 else None
             )
-            ports.append(
-                FirewallaSwitchPortSetting(
-                    port=port_num,
-                    pvid=_as_int(raw_port_value.get(_RAW_PVID_KEY)),
-                    untagged=_as_int_tuple(raw_port_value.get(_RAW_UNTAGGED_KEY)),
-                    tagged=_as_int_tuple(raw_port_value.get(_RAW_TAGGED_KEY)),
-                    lan_uid=lan_uid,
-                )
+            setting = FirewallaSwitchPortSetting(
+                port=port_num,
+                pvid=_as_int(raw_port_value.get(_RAW_PVID_KEY)),
+                untagged=_as_int_tuple(raw_port_value.get(_RAW_UNTAGGED_KEY)),
+                tagged=_as_int_tuple(raw_port_value.get(_RAW_TAGGED_KEY)),
+                lan_uid=lan_uid,
             )
-        ports.sort(key=lambda item: item.port)
-        return tuple(ports)
+            existing = ports_by_num.get(port_num)
+            if existing is None or (
+                raw_port_key == str(port_num) and existing[0] != str(port_num)
+            ):
+                ports_by_num[port_num] = (raw_port_key, setting)
+        return tuple(setting for _, (_, setting) in sorted(ports_by_num.items()))
 
     def _parse_base_access_points(self) -> tuple[FirewallaAccessPoint, ...]:
         """Parse configured AP7 access points from networkConfig.apc.assets."""
