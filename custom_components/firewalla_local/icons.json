@@ -12,6 +12,12 @@
       "alarm_count": {
         "default": "mdi:counter"
       },
+      "new_hosts_24h": {
+        "default": "mdi:lan-connect"
+      },
+      "new_hosts_7d": {
+        "default": "mdi:lan-connect"
+      },
       "wan_speed_test_download": {
         "default": "mdi:download-network"
       },

@@ -41,6 +41,7 @@ from .const import (
     ATTR_INTERNET_QUALITY_SAMPLED_AT_TIMESTAMP,
     ATTR_INTERNET_QUALITY_WAN_NAME,
     ATTR_INTERNET_QUALITY_WAN_UUID,
+    ATTR_NEW_HOSTS,
     ATTR_SPEED_TEST_DOWNLOAD_MBYTES,
     ATTR_SPEED_TEST_ISP,
     ATTR_SPEED_TEST_JITTER,
@@ -88,6 +89,8 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_MAC,
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_SPEED,
     TRANS_KEY_ENTITY_SENSOR_AP_UPTIME,
+    TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_7D,
+    TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_24H,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_RX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_TX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_CLIENTS,
@@ -126,6 +129,7 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_UPLINK_SPEED,
     TRANS_KEY_PURPOSE_AP_UPTIME,
     TRANS_KEY_PURPOSE_INTERNET_QUALITY,
+    TRANS_KEY_PURPOSE_NEW_HOSTS,
     TRANS_KEY_PURPOSE_SPEED_TEST,
     TRANS_KEY_PURPOSE_SSID_CLIENTS,
     TRANS_KEY_PURPOSE_SSID_TRAFFIC,
@@ -162,6 +166,10 @@ from .models import (
     FirewallaWanDataPlan,
     FirewallaWanUsageSummary,
     FirewallaWatchedUser,
+)
+from .utils.host_activity import (
+    NEW_HOST_7D_WINDOW_SECONDS,
+    NEW_HOST_24H_WINDOW_SECONDS,
 )
 from .utils.values import iso_instant
 
@@ -314,6 +322,8 @@ async def async_setup_entry(
     async_add_entities(
         [
             FirewallaAlarmCountSensor(entry),
+            FirewallaNewHosts24hSensor(entry),
+            FirewallaNewHosts7dSensor(entry),
             *system_health_entities,
             *system_port_entities,
             *speed_test_entities,
@@ -371,6 +381,70 @@ def _mount_object_id_slug(mount: str) -> str:
     if mount == "/":
         return "root"
     return mount.strip("/").replace("/", "_")
+
+
+class _FirewallaNewHostsSensor(FirewallaEntity, SensorEntity):
+    """Shared base for newly discovered host count sensors."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        *,
+        window_seconds: int,
+        object_id: str,
+        translation_key: str,
+    ) -> None:
+        """Initialize one new-hosts sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._window_seconds = window_seconds
+        self._attr_translation_key = translation_key
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=object_id,
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return count of hosts first found within the configured window."""
+        result = self.host_manager.new_hosts_in_window(self._window_seconds)
+        return result[0] if result is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded list of newest host names in the window."""
+        result = self.host_manager.new_hosts_in_window(self._window_seconds)
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_NEW_HOSTS),
+            ATTR_NEW_HOSTS: list(result[1]) if result is not None else None,
+        }
+
+
+class FirewallaNewHosts24hSensor(_FirewallaNewHostsSensor):
+    """Expose count of hosts first found within 24 hours of activity reference."""
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the 24-hour new-hosts sensor."""
+        super().__init__(
+            entry,
+            window_seconds=NEW_HOST_24H_WINDOW_SECONDS,
+            object_id="new_hosts_24h",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_24H,
+        )
+
+
+class FirewallaNewHosts7dSensor(_FirewallaNewHostsSensor):
+    """Expose count of hosts first found within 7 days of activity reference."""
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the 7-day new-hosts sensor."""
+        super().__init__(
+            entry,
+            window_seconds=NEW_HOST_7D_WINDOW_SECONDS,
+            object_id="new_hosts_7d",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_7D,
+        )
 
 
 class _FirewallaSystemHealthSensor(FirewallaEntity, SensorEntity):

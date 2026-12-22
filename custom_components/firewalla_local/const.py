@@ -154,6 +154,7 @@ ATTR_WAN_FAILOVER_MODE: Final = "mode"
 ATTR_WAN_FAILOVER_PRIMARY: Final = "primary"
 ATTR_WAN_FAILOVER_ACTIVE_WAN: Final = "active_wan"
 ATTR_WAN_DATA_PLAN_RESET_DAY: Final = "reset_day"
+ATTR_NEW_HOSTS: Final = "hosts"
 # WAN modes, verbatim as the box spells `networkConfig.routing.global.default.type`.
 # The app calls them Single WAN, Failover, and Load Balance; the wire values are
 # the ones published because the app names are presentation.
@@ -873,6 +874,8 @@ TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN: Final = "wan_data_plan"
 TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN_USED: Final = "wan_data_plan_used"
 TRANS_KEY_ENTITY_SENSOR_WATCHED_USER_TODAY_USAGE: Final = "watched_user_today_usage"
 TRANS_KEY_ENTITY_SENSOR_ALARM_COUNT: Final = "alarm_count"
+TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_24H: Final = "new_hosts_24h"
+TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_7D: Final = "new_hosts_7d"
 TRANS_KEY_ENTITY_SENSOR_SYSTEM_CPU_USAGE: Final = "system_cpu_usage"
 TRANS_KEY_ENTITY_SENSOR_SYSTEM_MEMORY_USAGE: Final = "system_memory_usage"
 TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME: Final = "system_uptime"
@@ -939,6 +942,7 @@ TRANS_KEY_PURPOSE_WATCHED_DEVICE_CONNECTIVITY: Final = (
 )
 TRANS_KEY_PURPOSE_WATCHED_USER_USAGE: Final = "purpose_watched_user_usage"
 TRANS_KEY_PURPOSE_ALARM_ACTIVITY: Final = "purpose_alarm_activity"
+TRANS_KEY_PURPOSE_NEW_HOSTS: Final = "purpose_new_hosts"
 TRANS_KEY_PURPOSE_WAN_FAILOVER: Final = "purpose_wan_failover"
 TRANS_KEY_PURPOSE_SPEED_TEST: Final = "purpose_speed_test"
 TRANS_KEY_PURPOSE_INTERNET_QUALITY: Final = "purpose_internet_quality"

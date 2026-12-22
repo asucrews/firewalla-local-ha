@@ -39,6 +39,7 @@ from custom_components.firewalla_local.const import (
     ATTR_INTERNET_QUALITY_SAMPLED_AT_TIMESTAMP,
     ATTR_INTERNET_QUALITY_WAN_NAME,
     ATTR_INTERNET_QUALITY_WAN_UUID,
+    ATTR_NEW_HOSTS,
     ATTR_PURPOSE,
     ATTR_SPEED_TEST_DOWNLOAD_MBYTES,
     ATTR_SPEED_TEST_ISP,
@@ -3129,3 +3130,230 @@ async def test_wan_data_plan_top_level_ignored_and_garbage_shapes(
         "_data_plan" in e.unique_id
         for e in er.async_entries_for_config_entry(registry, entry.entry_id)
     )
+
+
+async def test_new_hosts_sensors_counts_ordering_cap_and_reconcile(
+    hass: HomeAssistant,
+) -> None:
+    """Test D4 new-hosts sensors: windows, ms/str/bool, ordering, cap, reconcile."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-new-hosts",
+        title="Firewalla (192.0.2.3)",
+        data={
+            CONF_LICENSE: "license-new-hosts",
+            CONF_HOST: "192.0.2.3",
+            CONF_GID: "gid-new-hosts",
+            CONF_EID: "eid-new-hosts",
+            CONF_AID: "aid-new-hosts",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    reference_at = 1_700_000_000
+    hosts: list[dict[str, object]] = [
+        # Router host sets activity_basis().reference_at, no firstFound
+        {
+            "mac": "02:00:00:00:00:01",
+            "name": "Firewalla",
+            "lastActive": reference_at,
+        },
+        # Ahead of reference_at (no lower bound -> counts and sorts first)
+        {
+            "mac": "02:00:00:00:01:01",
+            "name": "Future Host",
+            "firstFound": reference_at + 120,
+        },
+        # Millisecond firstFound within 24 h
+        {
+            "mac": "02:00:00:00:01:02",
+            "name": "Millis Host",
+            "firstFound": (reference_at - 1_000) * 1000,
+        },
+        # Numeric string firstFound within 24 h
+        {
+            "mac": "02:00:00:00:01:03",
+            "name": "String Host",
+            "firstFound": str(reference_at - 2_000),
+        },
+        # Unnamed host -> falls back to MAC in hosts attribute
+        {
+            "mac": "02:00:00:00:01:04",
+            "firstFound": reference_at - 3_000,
+        },
+    ]
+
+    # Add 19 more hosts inside 24 h so 24h total = 23 (> 20 cap)
+    for idx in range(19):
+        hosts.append(
+            {
+                "mac": f"02:00:00:00:02:{idx:02x}",
+                "name": f"Recent {idx:02d}",
+                "firstFound": reference_at - 4_000 - idx,
+            }
+        )
+
+    # Exact 24 h boundary -> counts in 24 h AND 7 days (24h total = 24)
+    hosts.append(
+        {
+            "mac": "02:00:00:00:03:01",
+            "name": "Exact 24h Boundary",
+            "firstFound": reference_at - 86_400,
+        }
+    )
+    # Just past 24 h -> 7 days only
+    hosts.append(
+        {
+            "mac": "02:00:00:00:03:02",
+            "name": "Week Host",
+            "firstFound": reference_at - 86_401,
+        }
+    )
+    # Exact 7 d boundary -> 7 days only
+    hosts.append(
+        {
+            "mac": "02:00:00:00:03:03",
+            "name": "Exact 7d Boundary",
+            "firstFound": reference_at - 604_800,
+        }
+    )
+    # Past 7 d -> neither
+    hosts.append(
+        {
+            "mac": "02:00:00:00:03:04",
+            "name": "Old Host",
+            "firstFound": reference_at - 604_801,
+        }
+    )
+    # Garbage / sentinel shapes -> ignored
+    hosts.extend(
+        [
+            {"mac": "02:00:00:00:04:01", "name": "Bool True", "firstFound": True},
+            {"mac": "02:00:00:00:04:02", "name": "Bool False", "firstFound": False},
+            {"mac": "02:00:00:00:04:03", "name": "Bad String", "firstFound": "nope"},
+            {"mac": "02:00:00:00:04:04", "name": "Zero", "firstFound": 0},
+            {"mac": "02:00:00:00:04:05", "name": "Negative", "firstFound": -5},
+        ]
+    )
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": hosts,
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+
+        s_24h = _state_for_unique_suffix(hass, "sensor", "_new_hosts_24h_sensor")
+        assert s_24h.name == "Firewalla New hosts (24 h)"
+        assert s_24h.state == "24"
+        assert s_24h.attributes.get("unit_of_measurement") is None
+        assert s_24h.attributes.get("device_class") is None
+        assert s_24h.attributes["state_class"] == "measurement"
+        assert registry.async_get(s_24h.entity_id).entity_category is None  # type: ignore[union-attr]
+        hosts_24h = s_24h.attributes[ATTR_NEW_HOSTS]
+        assert len(hosts_24h) == 20
+        assert hosts_24h[:5] == [
+            "Future Host",
+            "Millis Host",
+            "String Host",
+            "02:00:00:00:01:04",
+            "Recent 00",
+        ]
+        assert hosts_24h[-1] == "Recent 15"
+
+        s_7d = _state_for_unique_suffix(hass, "sensor", "_new_hosts_7d_sensor")
+        assert s_7d.name == "Firewalla New hosts (7 days)"
+        assert s_7d.state == "26"
+        assert s_7d.attributes.get("unit_of_measurement") is None
+        assert s_7d.attributes.get("device_class") is None
+        assert s_7d.attributes["state_class"] == "measurement"
+        assert registry.async_get(s_7d.entity_id).entity_category is None  # type: ignore[union-attr]
+        hosts_7d = s_7d.attributes[ATTR_NEW_HOSTS]
+        assert len(hosts_7d) == 20
+        assert hosts_7d == hosts_24h
+
+        # Reconcilers must keep both new-host sensors
+        im = entry.runtime_data.integration_manager
+        await im.async_reconcile_ap_entities(())
+        await im.async_reconcile_speed_test_sensor_entities(())
+        await im.async_reconcile_ssid_entities(())
+        await im.async_reconcile_network_entities(())
+        assert registry.async_get(s_24h.entity_id) is not None
+        assert registry.async_get(s_7d.entity_id) is not None
+
+
+async def test_new_hosts_sensors_unknown_without_reference_activity(
+    hass: HomeAssistant,
+) -> None:
+    """Test D4 reports unknown when activity_basis().reference_at is None."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-new-hosts-no-ref",
+        title="Firewalla (192.0.2.4)",
+        data={
+            CONF_LICENSE: "license-new-hosts-no-ref",
+            CONF_HOST: "192.0.2.4",
+            CONF_GID: "gid-no-ref",
+            CONF_EID: "eid-no-ref",
+            CONF_AID: "aid-no-ref",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    # No host carries lastActive -> reference_at is None even though firstFound is set.
+    no_ref_payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [
+            {
+                "mac": "02:00:00:00:00:01",
+                "name": "Firewalla",
+                "firstFound": 1_700_000_000,
+            }
+        ],
+    }
+    # Refresh adds lastActive on router, with no hosts having firstFound -> 0 and [].
+    with_ref_empty_payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [
+            {
+                "mac": "02:00:00:00:00:01",
+                "name": "Firewalla",
+                "lastActive": 1_700_000_000,
+            }
+        ],
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(side_effect=[no_ref_payload, with_ref_empty_payload]),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        s_24h = _state_for_unique_suffix(hass, "sensor", "_new_hosts_24h_sensor")
+        s_7d = _state_for_unique_suffix(hass, "sensor", "_new_hosts_7d_sensor")
+        assert s_24h.state == STATE_UNKNOWN
+        assert s_24h.attributes[ATTR_NEW_HOSTS] is None
+        assert s_7d.state == STATE_UNKNOWN
+        assert s_7d.attributes[ATTR_NEW_HOSTS] is None
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        s_24h = hass.states.get(s_24h.entity_id)  # type: ignore[assignment]
+        s_7d = hass.states.get(s_7d.entity_id)  # type: ignore[assignment]
+        assert s_24h.state == "0"
+        assert s_24h.attributes[ATTR_NEW_HOSTS] == []
+        assert s_7d.state == "0"
+        assert s_7d.attributes[ATTR_NEW_HOSTS] == []

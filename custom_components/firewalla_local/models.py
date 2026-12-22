@@ -1045,6 +1045,7 @@ class FirewallaHostRuntime:
     # lasts until someone turns it off. None for a standalone VPN peer.
     emergency_access: bool | None = None
     emergency_access_until: int | None = None
+    first_found: float | None = None
 
 
 @dataclass(slots=True, frozen=True)

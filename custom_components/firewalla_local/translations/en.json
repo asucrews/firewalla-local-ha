@@ -1332,6 +1332,40 @@
           }
         }
       },
+      "new_hosts_24h": {
+        "name": "New hosts (24 h)",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_new_hosts": "Shows newly discovered hosts within the 24-hour activity window"
+            }
+          },
+          "hosts": {
+            "name": "Hosts"
+          }
+        }
+      },
+      "new_hosts_7d": {
+        "name": "New hosts (7 days)",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_new_hosts": "Shows newly discovered hosts within the 7-day activity window"
+            }
+          },
+          "hosts": {
+            "name": "Hosts"
+          }
+        }
+      },
       "watched_user_today_usage": {
         "name": "{user_name} Usage",
         "state_attributes": {
