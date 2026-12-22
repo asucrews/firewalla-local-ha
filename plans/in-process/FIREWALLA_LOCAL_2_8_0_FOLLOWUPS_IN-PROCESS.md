@@ -109,4 +109,12 @@ T5 (coordinator, after approval): merge, tag 2.8.0, zip, release; D8 issue close
 
 ## Review log
 
+- 2026-12-22 CP1 (51d7b67..2e56cd0). Pre-review (Sonnet): PASS, 0 blocking. Review (Opus, Codex
+  fallback): APPROVED, 0 blocking. ruff, mypy clean; pytest 787 passed. Non-blocking notes:
+  - D4: after a refresh that replaces the payload and then fails, the cache keeps the previous
+    names (entities are unavailable then anyway).
+  - D1: a band that first appears after setup leaves its sensor disabled (accepted, documented).
+  - Band strings other than 2g/5g/6g are summed but get no sensor (synthetic only).
+  - `int()` on an absurdly long digit port key (pre-existing).
+
 ## Done
