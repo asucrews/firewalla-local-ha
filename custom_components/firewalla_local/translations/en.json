@@ -1418,8 +1418,8 @@
           }
         }
       },
-      "blocked_destinations_24h": {
-        "name": "Blocked destinations (24 h)",
+      "blocked_destinations_today": {
+        "name": "Blocked destinations today",
         "state_attributes": {
           "integration": {
             "name": "Integration"
@@ -1427,7 +1427,7 @@
           "purpose": {
             "name": "Purpose",
             "state": {
-              "purpose_blocked_destinations_24h": "Shows blocked outbound destinations over the latest 24-hour aggregation window"
+              "purpose_blocked_destinations_today": "Shows blocked outbound destinations today since midnight (box time)"
             }
           },
           "host_count": {
@@ -1441,8 +1441,8 @@
           }
         }
       },
-      "blocked_inbound_24h": {
-        "name": "Blocked inbound (24 h)",
+      "blocked_inbound_today": {
+        "name": "Blocked inbound today",
         "state_attributes": {
           "integration": {
             "name": "Integration"
@@ -1450,7 +1450,7 @@
           "purpose": {
             "name": "Purpose",
             "state": {
-              "purpose_blocked_inbound_24h": "Shows blocked inbound connection attempts over the latest 24-hour window"
+              "purpose_blocked_inbound_today": "Shows blocked inbound connection attempts today since midnight (box time)"
             }
           },
           "region_count": {

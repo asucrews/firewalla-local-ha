@@ -804,10 +804,10 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         except (OverflowError, OSError, ValueError):
             return None
 
-    def get_blocked_destinations_24h_summary(
+    def get_blocked_destinations_today_summary(
         self,
     ) -> FirewallaBlockedDestinationsSummary | None:
-        """Return the newest 24-hour blocked destinations summary."""
+        """Return today's blocked destinations summary from the newest rollup."""
         raw_entries = (self.coordinator.last_init_payload or {}).get(
             _RAW_RECENT_BLOCK_STATS_KEY
         )
@@ -871,10 +871,10 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             window_start=iso_instant(newest_ts),
         )
 
-    def get_blocked_inbound_24h_summary(
+    def get_blocked_inbound_today_summary(
         self,
     ) -> FirewallaBlockedInboundSummary | None:
-        """Return the newest 24-hour blocked inbound summary."""
+        """Return today's blocked inbound summary from the newest rollup."""
         raw_entries = (self.coordinator.last_init_payload or {}).get(
             _RAW_DAILY_INBOUND_BLOCK_STATS_KEY
         )

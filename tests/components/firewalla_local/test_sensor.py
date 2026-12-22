@@ -3370,7 +3370,7 @@ async def test_new_hosts_sensors_unknown_without_reference_activity(
 async def test_security_sensors_values_caps_and_reconcilers(
     hass: HomeAssistant,
 ) -> None:
-    """Test D3 security sensors: weak passwords, blocks (24h), UPnP, reconcilers."""
+    """Test D3 security sensors: weak passwords, blocks (today), UPnP, reconcilers."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="license-security",
@@ -3543,11 +3543,11 @@ async def test_security_sensors_values_caps_and_reconcilers(
             == EntityCategory.DIAGNOSTIC
         )
 
-        # D3c: Blocked destinations (24 h)
+        # D3c: Blocked destinations today
         s_dest = _state_for_unique_suffix(
-            hass, "sensor", "_blocked_destinations_24h_sensor"
+            hass, "sensor", "_blocked_destinations_today_sensor"
         )
-        assert s_dest.name == "Firewalla Blocked destinations (24 h)"
+        assert s_dest.name == "Firewalla Blocked destinations today"
         assert s_dest.state == "17"
         assert s_dest.attributes.get("unit_of_measurement") is None
         assert s_dest.attributes.get("device_class") is None
@@ -3564,11 +3564,11 @@ async def test_security_sensors_values_caps_and_reconcilers(
             == datetime.fromtimestamp(1_700_086_400, tz=UTC).isoformat()
         )
 
-        # D3d: Blocked inbound (24 h)
+        # D3d: Blocked inbound today
         s_inbound = _state_for_unique_suffix(
-            hass, "sensor", "_blocked_inbound_24h_sensor"
+            hass, "sensor", "_blocked_inbound_today_sensor"
         )
-        assert s_inbound.name == "Firewalla Blocked inbound (24 h)"
+        assert s_inbound.name == "Firewalla Blocked inbound today"
         assert s_inbound.state == "87"
         assert s_inbound.attributes.get("unit_of_measurement") is None
         assert s_inbound.attributes.get("device_class") is None
@@ -3681,10 +3681,10 @@ async def test_security_sensors_missing_and_garbage_shapes(
             hass, "sensor", "_last_weak_password_scan_sensor"
         )
         s_dest = _state_for_unique_suffix(
-            hass, "sensor", "_blocked_destinations_24h_sensor"
+            hass, "sensor", "_blocked_destinations_today_sensor"
         )
         s_inbound = _state_for_unique_suffix(
-            hass, "sensor", "_blocked_inbound_24h_sensor"
+            hass, "sensor", "_blocked_inbound_today_sensor"
         )
         s_upnp = _state_for_unique_suffix(hass, "sensor", "_upnp_mappings_sensor")
 

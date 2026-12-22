@@ -24,10 +24,10 @@
       "last_weak_password_scan": {
         "default": "mdi:clock-check-outline"
       },
-      "blocked_destinations_24h": {
+      "blocked_destinations_today": {
         "default": "mdi:shield-off-outline"
       },
-      "blocked_inbound_24h": {
+      "blocked_inbound_today": {
         "default": "mdi:shield-lock-outline"
       },
       "upnp_mappings": {

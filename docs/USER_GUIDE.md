@@ -590,7 +590,7 @@ It currently exposes:
 - WAN-scoped speed-test download, upload, and latency sensors
 - WAN-scoped internet-quality ping latency and packet-loss sensors
 - WAN-scoped monthly data usage sensors (`downloaded`, `uploaded`, `data used`) and enabled data-plan limit and percentage-used sensors
-- security and host discovery sensors (`Weak passwords`, `Last weak-password scan`, `Blocked destinations (24 h)`, `Blocked inbound (24 h)`, `UPnP mappings`, `New hosts (24 h)`, `New hosts (7 days)`)
+- security and host discovery sensors (`Weak passwords`, `Last weak-password scan`, `Blocked destinations today`, `Blocked inbound today`, `UPnP mappings`, `New hosts (24 h)`, `New hosts (7 days)`)
 - a diagnostic `Sync runtime` button
 - per-network status binary sensors (LAN, VLAN, VPN, WAN)
 - per-SSID status binary sensors, toggle switches, and disabled-by-default client
@@ -773,14 +773,15 @@ payload section is absent or malformed):
   `hosts_scanned` and `weak_hosts` (resolved host display names, capped at 20)
 - **`Last weak-password scan`** (`timestamp`, diagnostic) — completion timestamp
   from `lastCompletedScanTs`
-- **`Blocked destinations (24 h)`** (`measurement`) — sum of `destCnt` across
-  categories in the newest `recentBlockStatsAggr` entry, with `host_count` (max
+- **`Blocked destinations today`** (`measurement`) — sum of `destCnt` across
+  categories in the newest `recentBlockStatsAggr` entry (counting since
+  midnight, box time, and resetting daily), with `host_count` (max
   `deviceCnt`), `by_category` (`{key: {destinations, host_count}}`), and
   `window_start`
-- **`Blocked inbound (24 h)`** (`measurement`) — sum of `records[].cnt` in the
-  newest `dailyInboundBlockStats` entry, with `region_count` (`countryCnt`),
-  `top_regions` (top 5 by count as `{"region": ..., "count": ...}`), and
-  `window_start`
+- **`Blocked inbound today`** (`measurement`) — sum of `records[].cnt` in the
+  newest `dailyInboundBlockStats` entry (counting since midnight, box time, and
+  resetting daily), with `region_count` (`countryCnt`), `top_regions` (top 5 by
+  count as `{"region": ..., "count": ...}`), and `window_start`
 - **`UPnP mappings`** (`measurement`) — count of enabled entries in `scan.upnp`,
   with `mappings` (list of `{protocol, public_port, private_ip, private_port,
   description}`, capped at 20)
@@ -789,11 +790,12 @@ payload section is absent or malformed):
   runtime snapshot's `activity_reference_at`, with a `hosts` attribute listing
   the newest host display names (newest first, capped at 20)
 
-> Note on **blocked counts**: `Blocked destinations (24 h)` sums `destCnt` from
-> the newest `recentBlockStatsAggr` rollup, and `Blocked inbound (24 h)` sums
-> `records[].cnt` from the newest `dailyInboundBlockStats` rollup. Compare these
-> totals with the Firewalla app's blocked counts for the day, as different app
-> views may group or deduplicate flows differently.
+> Note on **blocked counts**: `Blocked destinations today` sums `destCnt` from
+> the newest `recentBlockStatsAggr` rollup, and `Blocked inbound today` sums
+> `records[].cnt` from the newest `dailyInboundBlockStats` rollup. Both count
+> since midnight (box time) and reset daily. Compare these totals with the
+> Firewalla app's blocked counts for the day, as different app views may group
+> or deduplicate flows differently.
 
 ### Sync runtime button
 

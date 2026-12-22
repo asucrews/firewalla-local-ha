@@ -99,8 +99,8 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_MAC,
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_SPEED,
     TRANS_KEY_ENTITY_SENSOR_AP_UPTIME,
-    TRANS_KEY_ENTITY_SENSOR_BLOCKED_DESTINATIONS_24H,
-    TRANS_KEY_ENTITY_SENSOR_BLOCKED_INBOUND_24H,
+    TRANS_KEY_ENTITY_SENSOR_BLOCKED_DESTINATIONS_TODAY,
+    TRANS_KEY_ENTITY_SENSOR_BLOCKED_INBOUND_TODAY,
     TRANS_KEY_ENTITY_SENSOR_LAST_WEAK_PASSWORD_SCAN,
     TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_7D,
     TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_24H,
@@ -145,8 +145,8 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_UPLINK_MAC,
     TRANS_KEY_PURPOSE_AP_UPLINK_SPEED,
     TRANS_KEY_PURPOSE_AP_UPTIME,
-    TRANS_KEY_PURPOSE_BLOCKED_DESTINATIONS_24H,
-    TRANS_KEY_PURPOSE_BLOCKED_INBOUND_24H,
+    TRANS_KEY_PURPOSE_BLOCKED_DESTINATIONS_TODAY,
+    TRANS_KEY_PURPOSE_BLOCKED_INBOUND_TODAY,
     TRANS_KEY_PURPOSE_INTERNET_QUALITY,
     TRANS_KEY_PURPOSE_LAST_WEAK_PASSWORD_SCAN,
     TRANS_KEY_PURPOSE_NEW_HOSTS,
@@ -350,8 +350,8 @@ async def async_setup_entry(
             FirewallaNewHosts7dSensor(entry),
             FirewallaWeakPasswordsSensor(entry),
             FirewallaLastWeakPasswordScanSensor(entry),
-            FirewallaBlockedDestinations24hSensor(entry),
-            FirewallaBlockedInbound24hSensor(entry),
+            FirewallaBlockedDestinationsTodaySensor(entry),
+            FirewallaBlockedInboundTodaySensor(entry),
             FirewallaUpnpMappingsSensor(entry),
             *system_health_entities,
             *system_port_entities,
@@ -537,32 +537,32 @@ class FirewallaLastWeakPasswordScanSensor(FirewallaEntity, SensorEntity):
         return self.build_state_attributes(TRANS_KEY_PURPOSE_LAST_WEAK_PASSWORD_SCAN)
 
 
-class FirewallaBlockedDestinations24hSensor(FirewallaEntity, SensorEntity):
-    """Expose blocked outbound destinations over the latest 24-hour window."""
+class FirewallaBlockedDestinationsTodaySensor(FirewallaEntity, SensorEntity):
+    """Expose blocked outbound destinations today since midnight (box time)."""
 
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_BLOCKED_DESTINATIONS_24H
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_BLOCKED_DESTINATIONS_TODAY
 
     def __init__(self, entry: FirewallaConfigEntry) -> None:
-        """Initialize the blocked-destinations 24h sensor."""
+        """Initialize the blocked-destinations today sensor."""
         super().__init__(entry, entry.runtime_data.coordinator)
         self._attr_unique_id = self.integration_manager.build_entity_unique_id(
-            object_id="blocked_destinations_24h",
+            object_id="blocked_destinations_today",
             suffix=ENTITY_SUFFIX_SENSOR,
         )
 
     @property
     def native_value(self) -> int | None:
-        """Return total blocked destinations in the newest 24h rollup."""
-        summary = self.integration_manager.get_blocked_destinations_24h_summary()
+        """Return total blocked destinations in today's rollup."""
+        summary = self.integration_manager.get_blocked_destinations_today_summary()
         return summary.total_destinations if summary is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
         """Return host count, category breakdown, and window start."""
-        summary = self.integration_manager.get_blocked_destinations_24h_summary()
+        summary = self.integration_manager.get_blocked_destinations_today_summary()
         return {
-            **self.build_state_attributes(TRANS_KEY_PURPOSE_BLOCKED_DESTINATIONS_24H),
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_BLOCKED_DESTINATIONS_TODAY),
             ATTR_BLOCKED_DESTINATIONS_HOST_COUNT: (
                 summary.host_count if summary is not None else None
             ),
@@ -583,32 +583,32 @@ class FirewallaBlockedDestinations24hSensor(FirewallaEntity, SensorEntity):
         }
 
 
-class FirewallaBlockedInbound24hSensor(FirewallaEntity, SensorEntity):
-    """Expose blocked inbound attempts over the latest 24-hour window."""
+class FirewallaBlockedInboundTodaySensor(FirewallaEntity, SensorEntity):
+    """Expose blocked inbound attempts today since midnight (box time)."""
 
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_BLOCKED_INBOUND_24H
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_BLOCKED_INBOUND_TODAY
 
     def __init__(self, entry: FirewallaConfigEntry) -> None:
-        """Initialize the blocked-inbound 24h sensor."""
+        """Initialize the blocked-inbound today sensor."""
         super().__init__(entry, entry.runtime_data.coordinator)
         self._attr_unique_id = self.integration_manager.build_entity_unique_id(
-            object_id="blocked_inbound_24h",
+            object_id="blocked_inbound_today",
             suffix=ENTITY_SUFFIX_SENSOR,
         )
 
     @property
     def native_value(self) -> int | None:
-        """Return total blocked inbound attempts in the newest 24h rollup."""
-        summary = self.integration_manager.get_blocked_inbound_24h_summary()
+        """Return total blocked inbound attempts in today's rollup."""
+        summary = self.integration_manager.get_blocked_inbound_today_summary()
         return summary.total_count if summary is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
         """Return region count, top 5 regions, and window start."""
-        summary = self.integration_manager.get_blocked_inbound_24h_summary()
+        summary = self.integration_manager.get_blocked_inbound_today_summary()
         return {
-            **self.build_state_attributes(TRANS_KEY_PURPOSE_BLOCKED_INBOUND_24H),
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_BLOCKED_INBOUND_TODAY),
             ATTR_BLOCKED_INBOUND_REGION_COUNT: (
                 summary.region_count if summary is not None else None
             ),

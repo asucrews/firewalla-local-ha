@@ -676,7 +676,7 @@ class FirewallaWeakPasswordScanSummary:
 
 @dataclass(slots=True, frozen=True)
 class FirewallaBlockedDestinationsCategory:
-    """Normalized per-category blocked destinations summary for one 24h window."""
+    """Normalized per-category blocked destinations summary for today's window."""
 
     destinations: int
     host_count: int | None
@@ -684,7 +684,7 @@ class FirewallaBlockedDestinationsCategory:
 
 @dataclass(slots=True, frozen=True)
 class FirewallaBlockedDestinationsSummary:
-    """Normalized 24-hour blocked destinations rollup from recentBlockStatsAggr."""
+    """Normalized today's blocked destinations rollup from recentBlockStatsAggr."""
 
     total_destinations: int
     host_count: int | None
@@ -702,7 +702,7 @@ class FirewallaBlockedInboundRegion:
 
 @dataclass(slots=True, frozen=True)
 class FirewallaBlockedInboundSummary:
-    """Normalized 24-hour blocked inbound rollup from dailyInboundBlockStats."""
+    """Normalized today's blocked inbound rollup from dailyInboundBlockStats."""
 
     total_count: int
     region_count: int | None
