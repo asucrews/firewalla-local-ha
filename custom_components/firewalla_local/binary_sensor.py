@@ -540,7 +540,7 @@ class FirewallaAccessPointStatusBinarySensor(_FirewallaAccessPointBinarySensor):
         """Return stable access-point or switch status metadata attributes."""
         if self._is_switch_asset:
             ap = self._ap
-            return {
+            attributes: dict[str, object] = {
                 **self.build_state_attributes(TRANS_KEY_PURPOSE_SWITCH_STATUS),
                 ATTR_SWITCH_NAME: ap.name if ap is not None else None,
                 ATTR_SWITCH_MODEL: ap.model if ap is not None else None,
@@ -552,6 +552,24 @@ class FirewallaAccessPointStatusBinarySensor(_FirewallaAccessPointBinarySensor):
                     [port.port for port in ap.port_settings] if ap is not None else None
                 ),
             }
+            if ap is not None and ap.port_settings:
+                network_names_by_uuid = {
+                    network.uuid: network.name
+                    for network in self.integration_manager.get_networks()
+                }
+                for port_setting in ap.port_settings:
+                    port_num = port_setting.port
+                    attributes[f"port_{port_num}_pvid"] = port_setting.pvid
+                    attributes[f"port_{port_num}_untagged"] = list(
+                        port_setting.untagged
+                    )
+                    attributes[f"port_{port_num}_tagged"] = list(port_setting.tagged)
+                    attributes[f"port_{port_num}_network"] = (
+                        network_names_by_uuid.get(port_setting.lan_uid)
+                        if port_setting.lan_uid is not None
+                        else None
+                    )
+            return attributes
         ap_status = self._ap_status
         return {
             **self.build_state_attributes(TRANS_KEY_PURPOSE_AP_STATUS),

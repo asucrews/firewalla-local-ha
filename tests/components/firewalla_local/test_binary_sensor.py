@@ -2885,3 +2885,131 @@ async def test_switch_status_binary_sensor_renames_and_keeps_identity(
     assert ap_state.attributes[ATTR_AP_MODEL] == "fwap-F"
     assert ATTR_SWITCH_NAME not in ap_state.attributes
     assert ATTR_SWITCH_IP_ADDRESS not in ap_state.attributes
+
+
+async def test_switch_status_exposes_per_port_vlan_and_network_resolution(
+    hass: HomeAssistant,
+) -> None:
+    """Test switch port VLAN attributes, numeric sorting, and lanUid resolution."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "interface": {
+                "bridge": {
+                    "br0": {
+                        "meta": {
+                            "name": "Main LAN",
+                            "type": "lan",
+                            "uuid": "11111111-1111-4111-8111-111111111111",
+                        },
+                        "enabled": True,
+                    }
+                },
+                "vlan": {
+                    "bond0.20": {
+                        "meta": {
+                            "name": "IoT VLAN",
+                            "type": "lan",
+                            "uuid": "22222222-2222-4222-8222-222222222222",
+                        },
+                        "vlan": 20,
+                        "enabled": True,
+                    }
+                },
+            },
+            "apc": {
+                "assets": {
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "ver": "0.6.35",
+                        "ip": "192.0.2.20",
+                        "sysConfig": {"name": "Core Switch"},
+                        "switchSysConfig": {
+                            "portSettings": {
+                                "10": {
+                                    "pvid": 20,
+                                    "untagged": [20],
+                                    "tagged": [],
+                                    "app": {
+                                        "lanUid": "22222222-2222-4222-8222-222222222222"
+                                    },
+                                },
+                                "2": {
+                                    "pvid": 1,
+                                    "untagged": [1, True, "bad"],
+                                    "tagged": [20, False],
+                                    "app": {
+                                        "lanUid": "11111111-1111-4111-8111-111111111111"
+                                    },
+                                },
+                                "3": {
+                                    "pvid": 1,
+                                    "untagged": [1],
+                                    "tagged": [20],
+                                    "app": {"lanUid": "unknown-network-uuid"},
+                                },
+                                "bad": {"pvid": 1},
+                                "4": "invalid-port-value",
+                            }
+                        },
+                    }
+                }
+            },
+        },
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    state = hass.states.get("binary_sensor.core_switch_switch_status")
+    assert state is not None
+    assert state.attributes[ATTR_SWITCH_PORTS] == [2, 3, 10]
+
+    port_pvid_keys = [
+        k for k in state.attributes if k.startswith("port_") and k.endswith("_pvid")
+    ]
+    assert port_pvid_keys == ["port_2_pvid", "port_3_pvid", "port_10_pvid"]
+
+    assert state.attributes["port_2_pvid"] == 1
+    assert state.attributes["port_2_untagged"] == [1]
+    assert state.attributes["port_2_tagged"] == [20]
+    assert state.attributes["port_2_network"] == "Main LAN"
+
+    assert state.attributes["port_3_pvid"] == 1
+    assert state.attributes["port_3_untagged"] == [1]
+    assert state.attributes["port_3_tagged"] == [20]
+    assert state.attributes["port_3_network"] is None
+
+    assert state.attributes["port_10_pvid"] == 20
+    assert state.attributes["port_10_untagged"] == [20]
+    assert state.attributes["port_10_tagged"] == []
+    assert state.attributes["port_10_network"] == "IoT VLAN"
+
+    assert "port_4_pvid" not in state.attributes
+    assert "port_bad_pvid" not in state.attributes
