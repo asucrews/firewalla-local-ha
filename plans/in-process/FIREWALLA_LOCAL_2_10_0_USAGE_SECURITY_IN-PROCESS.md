@@ -52,17 +52,21 @@ D3. Security sensors on the router device:
        IP or MAC, else the raw value; max 20). None when no completed task.
     b. "Last weak-password scan" (timestamp from `lastCompletedScanTs`, diagnostic).
     c. "Blocked destinations (24 h)": newest `recentBlockStatsAggr` entry (max `ts`); state = sum of
-       `destCnt` over `blockStats`; attributes `devices` (max of `deviceCnt`), `by_category`
-       ({key: {destinations, devices}}), `window_start` (iso from `ts`). Measurement.
+       `destCnt` over `blockStats`; attributes `host_count` (max of `deviceCnt`), `by_category`
+       ({key: {destinations, host_count}}), `window_start` (iso from `ts`). Measurement.
     d. "Blocked inbound (24 h)": newest `dailyInboundBlockStats` entry; state = sum of `records[].cnt`;
        attributes `countries` (`countryCnt`), `top_countries` (top 5 by cnt), `window_start`.
     e. "UPnP mappings": count of `scan.upnp` entries with `enabled` true; attribute `mappings` list of
        {protocol, public_port, private_ip, private_port, description} (max 20).
     Assumption to confirm in V3 for c/d: compare totals with the app's blocked counts for the day.
-D4. New devices on the router device: "New devices (24 h)" and "New devices (7 days)" = hosts with
+D4. New hosts on the router device: "New hosts (24 h)" and "New hosts (7 days)" = hosts with
     numeric `firstFound` within 86400 / 604800 s of the runtime data's reference time (same
-    reference the online counts use). Attribute `devices`: names (host display name, else MAC) of
-    the newest first, max 20. Measurement.
+    reference the online counts use, `activity_basis().reference_at`). A host counts when
+    `reference_at - firstFound <= window` (no lower bound: a `firstFound` after the reference is
+    still new). None when `reference_at` is None. Attribute `hosts`: names (host display name, else
+    MAC), newest first, max 20. Measurement.
+    Vocabulary (decided at CP1, repo rule in docs/ARCHITECTURE.md): published keys and labels say
+    `host`, never `device`, so D3c/D4 use `host_count` / `hosts` and "New hosts".
 D5. Settings as System Status attributes (no new entities): `doh_servers` (selectedServers list),
     `doh_kill_switch`, `safe_search` ({engine: bool from "on"}), `remote_support`, `release_type`,
     `auto_upgrade` (= not `no_auto_upgrade`). None when absent.
@@ -75,7 +79,7 @@ D7. Version 2.10.0; USER_GUIDE and README sections for all of the above, includi
 ## Allowed visible changes
 
 - Router device: per WAN 3 usage sensors (live: 6), per planned WAN 2 plan sensors (live: 4), 5
-  security sensors, 2 new-device sensors.
+  security sensors, 2 new-host sensors.
 - AP device: 2 diagnostic timestamps.
 - System Status: 6 new attributes.
 - Nothing else; existing entities, attributes, unique IDs and entity IDs unchanged.
@@ -117,5 +121,9 @@ T6 (coordinator): merge, tag, zip, release.
 - Don't log payload contents above debug.
 
 ## Review log
+
+- 2026-12-22 CP1 stop (T1 done at 975cffb): plan used `devices` for D3c/D4 keys, which the
+  vocabulary tests reject. Planner: renamed to `host_count` / `hosts` / "New hosts"; D4 edge cases
+  settled (None without reference; no lower bound on the window).
 
 ## Done
