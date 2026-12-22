@@ -9,6 +9,7 @@ import pytest
 from homeassistant.const import (
     PERCENTAGE,
     REVOLUTIONS_PER_MINUTE,
+    STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -70,6 +71,8 @@ from custom_components.firewalla_local.const import (
     ATTR_SYSTEM_HOSTS_TOTAL,
     ATTR_SYSTEM_MEMORY_FREE_MB,
     ATTR_SYSTEM_MEMORY_USAGE_PERCENT,
+    ATTR_SYSTEM_PORT_DUPLEX,
+    ATTR_SYSTEM_PORTS,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT,
     ATTR_SYSTEM_SOFTWARE_VERSION,
     ATTR_SYSTEM_UPTIME,
@@ -2377,3 +2380,188 @@ async def test_gold_fan_speed_sensor_setup_and_defensive_parsing(
         await entry.runtime_data.coordinator.async_refresh()
         await hass.async_block_till_done()
         assert hass.states.get(fan_state.entity_id).state == "0"  # type: ignore[union-attr]
+
+
+async def test_gold_port_entities_defensive_parsing_and_reconcile(
+    hass: HomeAssistant,
+) -> None:
+    """Test D5 Gold port binary/sensor entities, sorted order, and reconcilers."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    # Deliberately insert eth2 before eth0 to verify port sorting.
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "nicStates": {
+            "eth2": {
+                "carrier": True,
+                "speed": True,
+                "duplex": "",
+                "linkDown": True,
+                "rxError": "bad",
+                "txError": False,
+                "crcError": -1,
+            },
+            "eth0": {
+                "carrier": "1",
+                "speed": "2500",
+                "duplex": "full",
+                "address": "02:00:00:00:00:10",
+                "linkDown": 2,
+                "rxError": 1,
+                "txError": 3,
+                "crcError": 4,
+            },
+            "eth1": {
+                "carrier": "0",
+                "speed": "-1",
+                "duplex": "unknown",
+                "linkDown": 0,
+                "rxError": 0,
+                "txError": 0,
+                "crcError": 0,
+            },
+        },
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert list(entry.runtime_data.integration_manager.get_system_ports()) == [
+        "eth0",
+        "eth1",
+        "eth2",
+    ]
+
+    registry = er.async_get(hass)
+
+    # eth0: carrier "1", speed 2500, link_drops 2, errors 8
+    eth0_link = _state_for_unique_suffix(
+        hass, "binary_sensor", "_port_eth0_binary_sensor"
+    )
+    assert eth0_link.name == "Firewalla Port eth0"
+    assert eth0_link.state == STATE_ON
+    assert eth0_link.attributes["device_class"] == "connectivity"
+    assert eth0_link.attributes[ATTR_SYSTEM_PORT_DUPLEX] == "full"
+    assert registry.async_get(eth0_link.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    eth0_speed = _state_for_unique_suffix(hass, "sensor", "_port_eth0_speed_sensor")
+    assert eth0_speed.name == "Firewalla Port eth0 speed"
+    assert eth0_speed.state == "2500"
+    assert eth0_speed.attributes["device_class"] == "data_rate"
+    assert (
+        eth0_speed.attributes["unit_of_measurement"]
+        == UnitOfDataRate.MEGABITS_PER_SECOND
+    )
+    assert eth0_speed.attributes["state_class"] == "measurement"
+    assert registry.async_get(eth0_speed.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    eth0_drops = _state_for_unique_suffix(
+        hass, "sensor", "_port_eth0_link_drops_sensor"
+    )
+    assert eth0_drops.name == "Firewalla Port eth0 link drops"
+    assert eth0_drops.state == "2"
+    assert eth0_drops.attributes["state_class"] == "total_increasing"
+    assert (
+        registry.async_get(eth0_drops.entity_id).entity_category  # type: ignore[union-attr]
+        == EntityCategory.DIAGNOSTIC
+    )
+
+    eth0_errors = _state_for_unique_suffix(hass, "sensor", "_port_eth0_errors_sensor")
+    assert eth0_errors.name == "Firewalla Port eth0 errors"
+    assert eth0_errors.state == "8"
+    assert eth0_errors.attributes["state_class"] == "total_increasing"
+    assert (
+        registry.async_get(eth0_errors.entity_id).entity_category  # type: ignore[union-attr]
+        == EntityCategory.DIAGNOSTIC
+    )
+
+    # eth1: carrier "0", speed "-1" -> unknown, 0 drops / 0 errors
+    eth1_link = _state_for_unique_suffix(
+        hass, "binary_sensor", "_port_eth1_binary_sensor"
+    )
+    assert eth1_link.state == STATE_OFF
+    assert eth1_link.attributes[ATTR_SYSTEM_PORT_DUPLEX] == "unknown"
+    eth1_speed = _state_for_unique_suffix(hass, "sensor", "_port_eth1_speed_sensor")
+    assert eth1_speed.state == STATE_UNKNOWN
+    eth1_drops = _state_for_unique_suffix(
+        hass, "sensor", "_port_eth1_link_drops_sensor"
+    )
+    assert eth1_drops.state == "0"
+    eth1_errors = _state_for_unique_suffix(hass, "sensor", "_port_eth1_errors_sensor")
+    assert eth1_errors.state == "0"
+
+    # eth2: booleans/garbage do NOT parse as True/1
+    eth2_link = _state_for_unique_suffix(
+        hass, "binary_sensor", "_port_eth2_binary_sensor"
+    )
+    assert eth2_link.state == STATE_OFF
+    assert eth2_link.attributes[ATTR_SYSTEM_PORT_DUPLEX] is None
+    eth2_speed = _state_for_unique_suffix(hass, "sensor", "_port_eth2_speed_sensor")
+    assert eth2_speed.state == STATE_UNKNOWN
+    eth2_drops = _state_for_unique_suffix(
+        hass, "sensor", "_port_eth2_link_drops_sensor"
+    )
+    assert eth2_drops.state == STATE_UNKNOWN
+    eth2_errors = _state_for_unique_suffix(hass, "sensor", "_port_eth2_errors_sensor")
+    assert eth2_errors.state == STATE_UNKNOWN
+
+    # System Status ports attribute remains intact.
+    system_state = _state_for_unique_suffix(
+        hass, "binary_sensor", "_system_status_binary_sensor"
+    )
+    assert system_state.attributes[ATTR_SYSTEM_PORTS]["eth0"] == {
+        "link": "up",
+        "speed_mbps": 2500,
+        "mac": "02:00:00:00:00:10",
+    }
+
+    # Reconcilers keep all Gold port entities.
+    im = entry.runtime_data.integration_manager
+    await im.async_reconcile_ap_entities(())
+    await im.async_reconcile_speed_test_sensor_entities(())
+    await im.async_reconcile_ssid_entities(())
+    await im.async_reconcile_network_entities(())
+    for entity_id in (
+        eth0_link.entity_id,
+        eth0_speed.entity_id,
+        eth0_drops.entity_id,
+        eth0_errors.entity_id,
+    ):
+        assert registry.async_get(entity_id) is not None
+
+    # Refresh with eth2 removed -> eth2 entities become unavailable.
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(
+            return_value={
+                "policyRules": [],
+                "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+                "nicStates": {"eth0": payload["nicStates"]["eth0"]},  # type: ignore[index]
+            }
+        ),
+    ):
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    assert hass.states.get(eth2_link.entity_id).state == STATE_UNAVAILABLE  # type: ignore[union-attr]
+    assert hass.states.get(eth2_speed.entity_id).state == STATE_UNAVAILABLE  # type: ignore[union-attr]

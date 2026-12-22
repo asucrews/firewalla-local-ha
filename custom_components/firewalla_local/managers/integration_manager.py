@@ -58,6 +58,7 @@ from ..models import (
     FirewallaSpeedTestRecord,
     FirewallaSpeedTestResult,
     FirewallaSystemInfo,
+    FirewallaSystemPortState,
     FirewallaSystemStatus,
     FirewallaUsageHistoryDeviceUsage,
     FirewallaUsageHistoryEntry,
@@ -275,6 +276,48 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 self.coordinator.data.appliance_runtime
             )
         return self._system_status
+
+    def get_system_ports(self) -> dict[str, FirewallaSystemPortState]:
+        """Return normalized physical Ethernet port states sorted by port name."""
+        raw_nic_states = (self.coordinator.last_init_payload or {}).get("nicStates")
+        if not isinstance(raw_nic_states, dict):
+            return {}
+
+        ports: dict[str, FirewallaSystemPortState] = {}
+        for port_name in sorted(
+            name for name in raw_nic_states if isinstance(name, str) and name
+        ):
+            raw_state = raw_nic_states[port_name]
+            if not isinstance(raw_state, dict):
+                continue
+            carrier = raw_state.get("carrier")
+            connected = isinstance(carrier, str) and carrier.strip() == "1"
+            parsed_speed = normalized_int(raw_state.get("speed"))
+            speed_mbps = (
+                parsed_speed if parsed_speed is not None and parsed_speed > 0 else None
+            )
+            raw_address = raw_state.get("address")
+            mac = raw_address if isinstance(raw_address, str) else None
+            parsed_drops = normalized_int(raw_state.get("linkDown"))
+            link_drops = (
+                parsed_drops if parsed_drops is not None and parsed_drops >= 0 else None
+            )
+            error_parts = [
+                val
+                for key in ("rxError", "txError", "crcError")
+                if (val := normalized_int(raw_state.get(key))) is not None and val >= 0
+            ]
+            errors = sum(error_parts) if error_parts else None
+            ports[port_name] = FirewallaSystemPortState(
+                port=port_name,
+                connected=connected,
+                speed_mbps=speed_mbps,
+                duplex=normalized_string(raw_state.get("duplex")),
+                mac=mac,
+                link_drops=link_drops,
+                errors=errors,
+            )
+        return ports
 
     @property
     def latest_speed_test(self) -> FirewallaSpeedTestResult | None:

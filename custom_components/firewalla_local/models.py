@@ -320,6 +320,19 @@ class FirewallaWanRouting:
     traffic_share_percent: dict[str, int] | None = None
 
 
+@dataclass(slots=True, frozen=True)
+class FirewallaSystemPortState:
+    """Normalized physical Ethernet port state from nicStates."""
+
+    port: str
+    connected: bool
+    speed_mbps: int | None = None
+    duplex: str | None = None
+    mac: str | None = None
+    link_drops: int | None = None
+    errors: int | None = None
+
+
 @dataclass(slots=True)
 class FirewallaSystemStatus:
     """Normalized system-status state for the Firewalla appliance."""

@@ -86,6 +86,9 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_DISK_USAGE,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_FAN_SPEED,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_MEMORY_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_ERRORS,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_LINK_DROPS,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_SPEED,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_PACKET_LOSS,
@@ -111,10 +114,14 @@ from .const import (
     TRANS_KEY_PURPOSE_SYSTEM_DISK_USAGE,
     TRANS_KEY_PURPOSE_SYSTEM_FAN_SPEED,
     TRANS_KEY_PURPOSE_SYSTEM_MEMORY_USAGE,
+    TRANS_KEY_PURPOSE_SYSTEM_PORT_ERRORS,
+    TRANS_KEY_PURPOSE_SYSTEM_PORT_LINK_DROPS,
+    TRANS_KEY_PURPOSE_SYSTEM_PORT_SPEED,
     TRANS_KEY_PURPOSE_SYSTEM_UPTIME,
     TRANS_KEY_PURPOSE_WATCHED_USER_USAGE,
     TRANS_PLACEHOLDER_BAND,
     TRANS_PLACEHOLDER_MOUNT,
+    TRANS_PLACEHOLDER_PORT,
     TRANS_PLACEHOLDER_SSID_NAME,
     TRANS_PLACEHOLDER_WAN_NAME,
 )
@@ -128,6 +135,7 @@ from .managers.wireless_manager import (
 from .models import (
     FirewallaInternetQualitySample,
     FirewallaSpeedTestResult,
+    FirewallaSystemPortState,
     FirewallaWatchedUser,
 )
 from .utils.values import iso_instant
@@ -230,10 +238,21 @@ async def async_setup_entry(
         if system_status.fan_speed_rpm is not None and system_status.fan_speed_rpm >= 0:
             system_health_entities.append(FirewallaSystemFanSpeedSensor(entry))
 
+    system_port_entities: list[SensorEntity] = []
+    for port_name in entry.runtime_data.integration_manager.get_system_ports():
+        system_port_entities.extend(
+            (
+                FirewallaSystemPortSpeedSensor(entry, port_name),
+                FirewallaSystemPortLinkDropsSensor(entry, port_name),
+                FirewallaSystemPortErrorsSensor(entry, port_name),
+            )
+        )
+
     async_add_entities(
         [
             FirewallaAlarmCountSensor(entry),
             *system_health_entities,
+            *system_port_entities,
             *speed_test_entities,
             *ap_entities,
             *ssid_entities,
@@ -444,6 +463,115 @@ class FirewallaSystemFanSpeedSensor(_FirewallaSystemHealthSensor):
         if system_status is None or system_status.fan_speed_rpm is None:
             return None
         return system_status.fan_speed_rpm if system_status.fan_speed_rpm >= 0 else None
+
+
+class _FirewallaSystemPortSensor(FirewallaEntity, SensorEntity):
+    """Shared base for router physical Ethernet port sensors."""
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        port: str,
+        *,
+        metric: str,
+        translation_key: str,
+        purpose_key: str,
+    ) -> None:
+        """Initialize one router physical-port sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._port = port
+        self._purpose_key = purpose_key
+        self._attr_translation_key = translation_key
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_PORT: port}
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"port_{port}_{metric}",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def _port_state(self) -> FirewallaSystemPortState | None:
+        """Return the current normalized port state."""
+        return self.integration_manager.get_system_ports().get(self._port)
+
+    @property
+    def available(self) -> bool:
+        """Return whether this physical port is present in nicStates."""
+        return super().available and self._port_state is not None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(self._purpose_key)
+
+
+class FirewallaSystemPortSpeedSensor(_FirewallaSystemPortSensor):
+    """Expose negotiated speed in Mbit/s for one router Ethernet port."""
+
+    _attr_device_class = SensorDeviceClass.DATA_RATE
+    _attr_native_unit_of_measurement = UnitOfDataRate.MEGABITS_PER_SECOND
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, port: str) -> None:
+        """Initialize one router port-speed sensor."""
+        super().__init__(
+            entry,
+            port,
+            metric="speed",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_SPEED,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_PORT_SPEED,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the port speed in Mbit/s, or None when inactive/unknown."""
+        port_state = self._port_state
+        return port_state.speed_mbps if port_state is not None else None
+
+
+class FirewallaSystemPortLinkDropsSensor(_FirewallaSystemPortSensor):
+    """Expose cumulative link-drop count for one router Ethernet port."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, entry: FirewallaConfigEntry, port: str) -> None:
+        """Initialize one router port link-drops sensor."""
+        super().__init__(
+            entry,
+            port,
+            metric="link_drops",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_LINK_DROPS,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_PORT_LINK_DROPS,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return cumulative link drops for this port."""
+        port_state = self._port_state
+        return port_state.link_drops if port_state is not None else None
+
+
+class FirewallaSystemPortErrorsSensor(_FirewallaSystemPortSensor):
+    """Expose cumulative RX/TX/CRC error total for one router Ethernet port."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, entry: FirewallaConfigEntry, port: str) -> None:
+        """Initialize one router port-errors sensor."""
+        super().__init__(
+            entry,
+            port,
+            metric="errors",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_ERRORS,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_PORT_ERRORS,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return summed RX, TX, and CRC errors for this port."""
+        port_state = self._port_state
+        return port_state.errors if port_state is not None else None
 
 
 class FirewallaWanSpeedTestSensor(FirewallaEntity, SensorEntity):

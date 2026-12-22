@@ -45,6 +45,15 @@
       "system_fan_speed": {
         "default": "mdi:fan"
       },
+      "system_port_speed": {
+        "default": "mdi:ethernet"
+      },
+      "system_port_link_drops": {
+        "default": "mdi:ethernet-cable-off"
+      },
+      "system_port_errors": {
+        "default": "mdi:alert-circle-outline"
+      },
       "ap_clients": {
         "default": "mdi:account-multiple"
       },

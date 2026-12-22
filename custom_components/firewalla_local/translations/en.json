@@ -335,6 +335,23 @@
           }
         }
       },
+      "system_port": {
+        "name": "Port {port}",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_port": "Shows whether this physical Firewalla port currently has link"
+            }
+          },
+          "duplex": {
+            "name": "Duplex"
+          }
+        }
+      },
       "ap_status": {
         "name": "AP Status",
         "state_attributes": {
@@ -869,6 +886,48 @@
             "name": "Purpose",
             "state": {
               "purpose_system_fan_speed": "Shows the cooling fan speed reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "system_port_speed": {
+        "name": "Port {port} speed",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_port_speed": "Shows the negotiated link speed for this physical Firewalla port"
+            }
+          }
+        }
+      },
+      "system_port_link_drops": {
+        "name": "Port {port} link drops",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_port_link_drops": "Shows the cumulative link drop count for this physical Firewalla port"
+            }
+          }
+        }
+      },
+      "system_port_errors": {
+        "name": "Port {port} errors",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_port_errors": "Shows the cumulative receive, transmit, and CRC error count for this physical Firewalla port"
             }
           }
         }
