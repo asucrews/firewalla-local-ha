@@ -560,9 +560,9 @@ class FirewallaWirelessManager(FirewallaBaseManager):
 
     def get_ap_band_client_count(self, asset_id: str, band: str) -> int | None:
         """Return the staInfo client count for one AP and band."""
-        if self._has_sta_data and not self._sta_client_counts_by_ap:
+        if not self._has_sta_data:
             return None
-        if asset_id not in self._access_points_live and not self._has_sta_data:
+        if not self._sta_client_counts_by_ap:
             return None
         band_counts = self._sta_band_client_counts_by_ap.get(asset_id)
         if band_counts is None:
@@ -571,7 +571,7 @@ class FirewallaWirelessManager(FirewallaBaseManager):
 
     def get_ssid_client_count(self, ssid_name: str) -> int | None:
         """Return the staInfo client count for one SSID name across all APs."""
-        if not self._access_points_live and not self._has_sta_data:
+        if not self._has_sta_data:
             return None
         return self._ssid_client_counts.get(ssid_name, 0)
 

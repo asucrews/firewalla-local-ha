@@ -865,3 +865,59 @@ def test_ssid_band_traffic_ignores_nameless_interfaces_and_isolates_band_drop() 
     assert manager.get_ssid_band_rx_bytes("TestNet", "2g") == 670
     assert manager.get_ssid_band_tx_bytes("TestNet", "5g") == 4000
     assert manager.get_ssid_band_rx_bytes("TestNet", "5g") == 8000
+
+
+def test_client_counts_return_none_without_stainfo_even_when_ap_is_live() -> None:
+    """Test band and SSID client counts return None when _has_sta_data is False."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "ap-1": {"model": "fwap-D", "sysConfig": {"name": "AP 1"}},
+                },
+                "profile": {
+                    "ssid-uuid-1": {"ssid": "TestNet", "band": "2.4g+5g"},
+                },
+            }
+        },
+        "assets": {
+            "ap-1": {
+                "wifis": {"wifi0": {"band": "5g", "temp": 42}},
+                "aps": {
+                    "ath0": {
+                        "ssid": "TestNet",
+                        "band": "5g",
+                        "txBytes": 100,
+                        "rxBytes": 200,
+                    }
+                },
+            }
+        },
+        "hosts": [
+            {"mac": "02:00:00:00:AA:01"},
+            {"mac": "02:00:00:00:AA:02", "staInfo": {}},
+        ],
+    }
+
+    manager.handle_refresh(payload)
+    assert manager.get_ap_band_client_count("ap-1", "5g") is None
+    assert manager.get_ap_band_client_count("ap-1", "2g") is None
+    assert manager.get_ssid_client_count("TestNet") is None
+    # AP total client_count rules (D14) remain unchanged.
+    ap1 = manager.get_access_point("ap-1")
+    assert ap1 is not None
+    assert ap1.client_count == 0
+
+    # Once any host carries staInfo, unused bands/SSIDs report 0.
+    payload["hosts"] = [
+        {
+            "mac": "02:00:00:00:AA:01",
+            "staInfo": {"assetUID": "ap-1", "band": "5g", "ssid": "TestNet"},
+        }
+    ]
+    manager.handle_refresh(payload)
+    assert manager.get_ap_band_client_count("ap-1", "5g") == 1
+    assert manager.get_ap_band_client_count("ap-1", "2g") == 0
+    assert manager.get_ssid_client_count("TestNet") == 1
+    assert manager.get_ssid_client_count("OtherNet") == 0
