@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -54,6 +55,14 @@ from custom_components.firewalla_local.models import (
 )
 
 _PATCHED_NOW = datetime(2026, 3, 22, 17, 10, tzinfo=UTC)
+_SINGLE_ENTRY_DEVICE_MODEL = hasattr(dr.DeviceEntry, "config_entry_id")
+
+
+def _device_belongs_to_entry(device: dr.DeviceEntry, entry_id: str) -> bool:
+    """Return whether a device belongs to ``entry_id`` across HA device models."""
+    if hasattr(device, "config_entry_id"):
+        return device.config_entry_id == entry_id
+    return entry_id in device.config_entries
 
 
 def _device_tracker_registry_entry(hass: HomeAssistant, entry_id: str):
@@ -874,10 +883,24 @@ async def test_wifi_client_trackers_creation_dedupe_attributes_and_state(
         assert _tracked_client_device(hass, entry, "02:00:00:00:AA:01") is not None
 
         # Auto: hidden + enabled + NO tracked-client device;
-        # AA:02 attached to foreign device.
+        # AA:02 links to foreign device on multi-entry HA, or its own MAC-only
+        # device on single-entry HA (2026.10+).
         assert auto_attached_entry.hidden_by == RegistryEntryHider.INTEGRATION
         assert auto_attached_entry.disabled_by is None
-        assert auto_attached_entry.device_id == foreign_device.id
+        if _SINGLE_ENTRY_DEVICE_MODEL:
+            device_registry = dr.async_get(hass)
+            assert auto_attached_entry.device_id is not None
+            assert auto_attached_entry.device_id != foreign_device.id
+            auto_device = device_registry.async_get(auto_attached_entry.device_id)
+            assert auto_device is not None
+            assert _device_belongs_to_entry(auto_device, entry.entry_id)
+            assert (
+                dr.CONNECTION_NETWORK_MAC,
+                "02:00:00:00:aa:02",
+            ) in auto_device.connections
+            assert not auto_device.identifiers
+        else:
+            assert auto_attached_entry.device_id == foreign_device.id
         assert _tracked_client_device(hass, entry, "02:00:00:00:AA:02") is None
 
         assert auto_standalone_entry.hidden_by == RegistryEntryHider.INTEGRATION
@@ -933,7 +956,12 @@ async def test_wifi_client_trackers_creation_dedupe_attributes_and_state(
             auto_attached_entry.entity_id
         )
         assert reloaded_auto_attached is not None
-        assert reloaded_auto_attached.device_id == foreign_device.id
+        expected_auto_device_id = (
+            auto_attached_entry.device_id
+            if _SINGLE_ENTRY_DEVICE_MODEL
+            else foreign_device.id
+        )
+        assert reloaded_auto_attached.device_id == expected_auto_device_id
 
 
 async def test_wifi_client_trackers_dynamic_add_and_reconcile_rules(
@@ -1140,6 +1168,13 @@ async def test_wifi_client_trackers_dynamic_add_and_reconcile_rules(
         )
 
 
+@pytest.mark.skipif(
+    _SINGLE_ENTRY_DEVICE_MODEL,
+    reason=(
+        "Multi-entry foreign device unlinking only applies when DeviceEntry "
+        "supports multiple config entries (HA < 2026.10)"
+    ),
+)
 async def test_auto_tracker_removal_unlinks_foreign_device_only_when_empty(
     hass: HomeAssistant,
 ) -> None:
@@ -1520,7 +1555,7 @@ async def test_auto_tracker_removal_deletes_sole_owner_device(
         # Sole-owner device with a remaining Firewalla entity stays intact.
         kept_after = device_registry.async_get(sole_kept_device.id)
         assert kept_after is not None
-        assert entry.entry_id in kept_after.config_entries
+        assert _device_belongs_to_entry(kept_after, entry.entry_id)
 
         # Host-gone case on a sole-owner MAC-only device also deletes it.
         sole_host_gone_device = device_registry.async_get_or_create(

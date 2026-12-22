@@ -108,4 +108,6 @@ T6 (coordinator): merge, tag, zip, release; update #15.
 
 ## Review log
 
+- **T1 (D3) test env**: Fixed `/tmp/claude-1000/fw-venv-314` (Python 3.14.5, `homeassistant==2026.10.4`, `pytest-homeassistant-custom-component==0.13.375`) by constraining `habluetooth==7.1.2`, `bluetooth-auto-recovery==1.6.4`, `bleak==3.0.2`, `dbus-fast==5.0.22`, and `home-assistant-intents==2026.10.6` from Home Assistant's `package_constraints.txt`. Baseline env: `/tmp/claude-1000/fw-venv` (Python 3.13.5, `homeassistant==2026.2.3`, `pytest-homeassistant-custom-component==0.13.316`).
+
 ## Done

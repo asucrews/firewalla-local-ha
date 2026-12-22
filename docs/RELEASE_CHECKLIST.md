@@ -20,7 +20,9 @@ release body, and the reasoning behind a version lives in its plan under
 
 ## 2) Quality gates
 
-Run and pass:
+Run and pass lint, type checking, and the test suite against **both** supported
+Home Assistant runtime models (the multi-entry device model on Python 3.13 / HA
+2026.2 and the single-entry device model on Python 3.14 / HA 2026.10+):
 
 ```bash
 bash ./utils/quick_lint.sh
@@ -28,11 +30,31 @@ python -m mypy custom_components/firewalla_local
 python -m pytest tests/ -v
 ```
 
+Test environment recipe (using `uv`, outside the repository):
+
+1. **HA 2026.2 / Python 3.13 venv** (baseline multi-entry device model; skips the 5 LLM/MCP modules gated on 2026.10+):
+   ```bash
+   uv venv --python 3.13 .venv-ha-2026-2
+   uv pip install --python .venv-ha-2026-2/bin/python \
+     "pytest-homeassistant-custom-component==0.13.316" \
+     "gazetteer-matcher==1.1.0" "hassil==3.12.1" mypy ruff
+   ```
+2. **HA 2026.10+ / Python 3.14 venv** (single-entry device model + full LLM/MCP suite; constrain against Home Assistant's `package_constraints.txt` so transitive `habluetooth` matches `pytest-homeassistant-custom-component`):
+   ```bash
+   uv venv --python 3.14 .venv-ha-2026-10
+   uv pip install --python .venv-ha-2026-10/bin/python \
+     "pytest-homeassistant-custom-component>=0.13.375" \
+     "gazetteer-matcher==1.1.0" "hassil==3.12.1" mypy ruff
+   uv pip install --python .venv-ha-2026-10/bin/python \
+     -c "$(.venv-ha-2026-10/bin/python -c 'import homeassistant, os; print(os.path.dirname(homeassistant.__file__) + "/package_constraints.txt")')" \
+     habluetooth bluetooth-auto-recovery bleak dbus-fast home-assistant-intents
+   ```
+
 Checklist:
 
 - [ ] No unresolved lint or formatting drift remains.
 - [ ] No unresolved type errors remain in `custom_components/firewalla_local`.
-- [ ] No failing tests remain in `tests/`.
+- [ ] No failing tests remain in `tests/` on either HA 2026.2 or HA 2026.10+.
 - [ ] No debug-only artifacts or temporary development changes remain.
 
 ## 3) GitHub validation surfaces
