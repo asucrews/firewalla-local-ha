@@ -146,3 +146,7 @@ T6 (coordinator): merge, tag, zip, release.
   the "today" sensors could be total_increasing instead of measurement for long-term statistics.
 
 ## Done
+
+## Done
+
+2026-12-22: V3 done. The user confirmed ISP 1 plan % matches the app (145.9 %). Weak passwords 0, UPnP 0, new hosts 2 / 7; blocked-today counts were not compared. #14 closed.
