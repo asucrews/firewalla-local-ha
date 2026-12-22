@@ -87,15 +87,20 @@ from .const import (
     ATTR_SYSTEM_DDNS,
     ATTR_SYSTEM_DISK_USAGE_PERCENT_BY_MOUNT,
     ATTR_SYSTEM_FIRMWARE_RELEASE_TYPE,
+    ATTR_SYSTEM_FLOW_CONTROL,
     ATTR_SYSTEM_HOSTS_OFFLINE,
     ATTR_SYSTEM_HOSTS_ONLINE,
     ATTR_SYSTEM_HOSTS_TOTAL,
+    ATTR_SYSTEM_LLDP_ENABLED,
     ATTR_SYSTEM_MEMORY_FREE_MB,
     ATTR_SYSTEM_MEMORY_USAGE_PERCENT,
     ATTR_SYSTEM_PORTS,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT_TIMESTAMP,
     ATTR_SYSTEM_SOFTWARE_VERSION,
+    ATTR_SYSTEM_STORM_CONTROL,
+    ATTR_SYSTEM_STP_ENABLED,
+    ATTR_SYSTEM_STP_PROTOCOL,
     ATTR_SYSTEM_TIMEZONE,
     ATTR_SYSTEM_UPTIME,
     ATTR_SYSTEM_UPTIME_SECONDS,
@@ -105,6 +110,9 @@ from .const import (
     ATTR_SYSTEM_WAN_IP,
     ATTR_SYSTEM_WAN_IPS,
     ATTR_SYSTEM_WAN_ROUTING,
+    ATTR_SYSTEM_WIFI_AUTO_OPTIMIZE,
+    ATTR_SYSTEM_WIFI_AUTO_STEER,
+    ATTR_SYSTEM_WIFI_DFS_CHANNELS,
     ATTR_WAN_FAILOVER_ACTIVE_WAN,
     ATTR_WAN_FAILOVER_MODE,
     ATTR_WAN_FAILOVER_PRIMARY,
@@ -269,6 +277,7 @@ class FirewallaSystemStatusBinarySensor(FirewallaEntity, BinarySensorEntity):
     def extra_state_attributes(self) -> dict[str, object]:
         """Return stable system-status metadata attributes."""
         system_status = self.system_status
+        global_config = self.wireless_manager.get_global_sys_config()
         return {
             **self.build_state_attributes(TRANS_KEY_PURPOSE_SYSTEM_BOOT_STATUS),
             **self.build_activity_basis_attributes(),
@@ -347,6 +356,30 @@ class FirewallaSystemStatusBinarySensor(FirewallaEntity, BinarySensorEntity):
             ATTR_SYSTEM_BLUETOOTH_MAC: self._build_bluetooth_mac_attribute(),
             ATTR_SYSTEM_TIMEZONE: (
                 system_status.timezone_name if system_status is not None else None
+            ),
+            ATTR_SYSTEM_STP_ENABLED: (
+                global_config.stp_enabled if global_config is not None else None
+            ),
+            ATTR_SYSTEM_STP_PROTOCOL: (
+                global_config.stp_protocol if global_config is not None else None
+            ),
+            ATTR_SYSTEM_STORM_CONTROL: (
+                global_config.storm_control if global_config is not None else None
+            ),
+            ATTR_SYSTEM_FLOW_CONTROL: (
+                global_config.flow_control if global_config is not None else None
+            ),
+            ATTR_SYSTEM_LLDP_ENABLED: (
+                global_config.lldp_enabled if global_config is not None else None
+            ),
+            ATTR_SYSTEM_WIFI_AUTO_STEER: (
+                global_config.wifi_auto_steer if global_config is not None else None
+            ),
+            ATTR_SYSTEM_WIFI_AUTO_OPTIMIZE: (
+                global_config.wifi_auto_optimize if global_config is not None else None
+            ),
+            ATTR_SYSTEM_WIFI_DFS_CHANNELS: (
+                global_config.wifi_dfs_channels if global_config is not None else None
             ),
         }
 

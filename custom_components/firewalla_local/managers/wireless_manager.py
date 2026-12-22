@@ -87,6 +87,17 @@ _RAW_UNTAGGED_KEY: Final = "untagged"
 _RAW_TAGGED_KEY: Final = "tagged"
 _RAW_APP_KEY: Final = "app"
 _RAW_LAN_UID_KEY: Final = "lanUid"
+_RAW_GLOBAL_SYS_CONFIG_KEY: Final = "globalSysConfig"
+_RAW_STP_KEY: Final = "stp"
+_RAW_ENABLE_KEY: Final = "enable"
+_RAW_PROTOCOL_KEY: Final = "protocol"
+_RAW_STORM_CONTROL_KEY: Final = "stormControl"
+_RAW_FLOW_CONTROL_KEY: Final = "flowControl"
+_RAW_LLDPD_KEY: Final = "lldpd"
+_RAW_ENABLED_KEY: Final = "enabled"
+_RAW_AUTO_STEER_KEY: Final = "autoSteer"
+_RAW_AUTO_OPTIMIZE_WIFI_KEY: Final = "autoOptimizeWifi"
+_RAW_USE_DFS_CHANNELS_KEY: Final = "useDfsChannels"
 
 _CANONICAL_BAND_ORDER: Final = {"2g": 0, "5g": 1, "6g": 2}
 
@@ -97,6 +108,11 @@ def _as_str(value: object) -> str | None:
         return None
     stripped = value.strip()
     return stripped or None
+
+
+def _as_bool(value: object) -> bool | None:
+    """Return a bool or None."""
+    return value if isinstance(value, bool) else None
 
 
 def _as_int(value: object) -> int | None:
@@ -192,6 +208,20 @@ class FirewallaSsidProfile:
         if self.ssid:
             return self.ssid
         return self.profile_uuid
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaApcGlobalConfig:
+    """Normalized controller-wide switch and Wi-Fi flags from apc.globalSysConfig."""
+
+    stp_enabled: bool | None = None
+    stp_protocol: str | None = None
+    storm_control: bool | None = None
+    flow_control: bool | None = None
+    lldp_enabled: bool | None = None
+    wifi_auto_steer: bool | None = None
+    wifi_auto_optimize: bool | None = None
+    wifi_dfs_channels: bool | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -389,6 +419,7 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         self._ssid_tx_bytes: dict[str, int] = {}
         self._ssid_rx_bytes: dict[str, int] = {}
         self._has_sta_data: bool = False
+        self._global_sys_config: FirewallaApcGlobalConfig | None = None
 
     def handle_refresh(self, payload: Mapping[str, object]) -> None:
         """Store the latest raw init payload for wireless reads."""
@@ -400,6 +431,7 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         client_counts = self._build_ap_client_counts()
         for ap in self._access_points:
             ap.client_count = client_counts.get(ap.asset_id)
+        self._global_sys_config = self._parse_global_sys_config()
 
     def _get_apc(self) -> dict[str, Any]:
         """Return the current ``networkConfig.apc`` value or an empty dict."""
@@ -487,6 +519,10 @@ class FirewallaWirelessManager(FirewallaBaseManager):
     def get_access_points(self) -> tuple[FirewallaAccessPoint, ...]:
         """Return the current AP7 access points from the cached parse."""
         return self._access_points
+
+    def get_global_sys_config(self) -> FirewallaApcGlobalConfig | None:
+        """Return controller-wide switch and Wi-Fi flags from apc.globalSysConfig."""
+        return self._global_sys_config
 
     def get_access_points_live(self) -> tuple[FirewallaAccessPointLive, ...]:
         """Return the live AP7 views from the cached parse."""
@@ -582,6 +618,31 @@ class FirewallaWirelessManager(FirewallaBaseManager):
             if band is not None and power is not None:
                 result[band] = power
         return result
+
+    def _parse_global_sys_config(self) -> FirewallaApcGlobalConfig | None:
+        """Parse controller-wide switch and Wi-Fi settings from apc.globalSysConfig."""
+        apc = self._get_apc()
+        raw_global = apc.get(_RAW_GLOBAL_SYS_CONFIG_KEY)
+        if not isinstance(raw_global, dict):
+            return None
+
+        raw_stp = raw_global.get(_RAW_STP_KEY)
+        stp = raw_stp if isinstance(raw_stp, dict) else {}
+        raw_lldpd = raw_global.get(_RAW_LLDPD_KEY)
+        lldpd = raw_lldpd if isinstance(raw_lldpd, dict) else {}
+        raw_auto_opt = raw_global.get(_RAW_AUTO_OPTIMIZE_WIFI_KEY)
+        auto_opt = raw_auto_opt if isinstance(raw_auto_opt, dict) else {}
+
+        return FirewallaApcGlobalConfig(
+            stp_enabled=_as_bool(stp.get(_RAW_ENABLE_KEY)),
+            stp_protocol=_as_str(stp.get(_RAW_PROTOCOL_KEY)),
+            storm_control=_as_bool(raw_global.get(_RAW_STORM_CONTROL_KEY)),
+            flow_control=_as_bool(raw_global.get(_RAW_FLOW_CONTROL_KEY)),
+            lldp_enabled=_as_bool(lldpd.get(_RAW_ENABLED_KEY)),
+            wifi_auto_steer=_as_bool(raw_global.get(_RAW_AUTO_STEER_KEY)),
+            wifi_auto_optimize=_as_bool(auto_opt.get(_RAW_ENABLED_KEY)),
+            wifi_dfs_channels=_as_bool(raw_global.get(_RAW_USE_DFS_CHANNELS_KEY)),
+        )
 
     @staticmethod
     def _parse_switch_port_settings(

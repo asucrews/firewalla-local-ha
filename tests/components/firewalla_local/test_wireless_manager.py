@@ -706,3 +706,76 @@ def test_switch_fields_and_port_settings_parsing() -> None:
     assert sw.port_settings[1].lan_uid is None
     assert sw.port_settings[2].pvid == 10
     assert sw.port_settings[2].lan_uid == "net-10"
+
+
+def test_global_sys_config_parsing() -> None:
+    """Test parsing of controller-wide globalSysConfig flags and missing/bad values."""
+    manager = _make_manager()
+
+    # Missing globalSysConfig -> None
+    manager.handle_refresh({"networkConfig": {"apc": {}}})
+    assert manager.get_global_sys_config() is None
+
+    # Valid globalSysConfig
+    manager.handle_refresh(
+        {
+            "networkConfig": {
+                "apc": {
+                    "globalSysConfig": {
+                        "stp": {"enable": True, "protocol": "rstp"},
+                        "stormControl": False,
+                        "flowControl": True,
+                        "lldpd": {"enabled": True},
+                        "autoSteer": False,
+                        "autoOptimizeWifi": {
+                            "enabled": True,
+                            "cron": "0 3 * * *",
+                            "radios": ["2g", "5g"],
+                        },
+                        "useDfsChannels": True,
+                        "maxComp": True,
+                        "disLegacyConfig": {"foo": "bar"},
+                    }
+                }
+            }
+        }
+    )
+    cfg = manager.get_global_sys_config()
+    assert cfg is not None
+    assert cfg.stp_enabled is True
+    assert cfg.stp_protocol == "rstp"
+    assert cfg.storm_control is False
+    assert cfg.flow_control is True
+    assert cfg.lldp_enabled is True
+    assert cfg.wifi_auto_steer is False
+    assert cfg.wifi_auto_optimize is True
+    assert cfg.wifi_dfs_channels is True
+
+    # Malformed values -> None without raising
+    manager.handle_refresh(
+        {
+            "networkConfig": {
+                "apc": {
+                    "globalSysConfig": {
+                        "stp": {"enable": 1, "protocol": 123},
+                        "stormControl": "yes",
+                        "flowControl": 0,
+                        "lldpd": "bad",
+                        "autoSteer": None,
+                        "autoOptimizeWifi": {"enabled": "true"},
+                        "useDfsChannels": 1,
+                    }
+                }
+            }
+        }
+    )
+    bad_cfg = manager.get_global_sys_config()
+    assert bad_cfg is not None
+    assert bad_cfg.stp_enabled is None
+    assert bad_cfg.stp_protocol is None
+    assert bad_cfg.storm_control is None
+    assert bad_cfg.flow_control is None
+    assert bad_cfg.lldp_enabled is None
+    assert bad_cfg.wifi_auto_steer is None
+    assert bad_cfg.wifi_auto_optimize is None
+    assert bad_cfg.wifi_dfs_channels is None

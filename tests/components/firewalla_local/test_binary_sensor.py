@@ -69,9 +69,17 @@ from custom_components.firewalla_local.const import (
     ATTR_SWITCH_NAME,
     ATTR_SWITCH_PORTS,
     ATTR_SYSTEM_BLUETOOTH_MAC,
+    ATTR_SYSTEM_FLOW_CONTROL,
+    ATTR_SYSTEM_LLDP_ENABLED,
     ATTR_SYSTEM_PORTS,
+    ATTR_SYSTEM_STORM_CONTROL,
+    ATTR_SYSTEM_STP_ENABLED,
+    ATTR_SYSTEM_STP_PROTOCOL,
     ATTR_SYSTEM_TIMEZONE,
     ATTR_SYSTEM_WAN_ROUTING,
+    ATTR_SYSTEM_WIFI_AUTO_OPTIMIZE,
+    ATTR_SYSTEM_WIFI_AUTO_STEER,
+    ATTR_SYSTEM_WIFI_DFS_CHANNELS,
     ATTR_WAN_FAILOVER_ACTIVE_WAN,
     ATTR_WAN_FAILOVER_MODE,
     ATTR_WAN_FAILOVER_PRIMARY,
@@ -3013,3 +3021,122 @@ async def test_switch_status_exposes_per_port_vlan_and_network_resolution(
 
     assert "port_4_pvid" not in state.attributes
     assert "port_bad_pvid" not in state.attributes
+
+
+async def test_system_status_exposes_global_sys_config_flags(
+    hass: HomeAssistant,
+) -> None:
+    """Test System Status exposes controller flags and None when absent."""
+    entry_missing = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-missing",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-missing",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-1",
+            CONF_EID: "eid-1",
+            CONF_AID: "aid-1",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry_missing.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value={"policyRules": [], "networkConfig": {}}),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry_missing.entry_id)
+        await hass.async_block_till_done()
+
+    missing_state = _binary_sensor_state_for_unique_suffix(
+        hass, "_system_status_binary_sensor"
+    )
+    for attr in (
+        ATTR_SYSTEM_STP_ENABLED,
+        ATTR_SYSTEM_STP_PROTOCOL,
+        ATTR_SYSTEM_STORM_CONTROL,
+        ATTR_SYSTEM_FLOW_CONTROL,
+        ATTR_SYSTEM_LLDP_ENABLED,
+        ATTR_SYSTEM_WIFI_AUTO_STEER,
+        ATTR_SYSTEM_WIFI_AUTO_OPTIMIZE,
+        ATTR_SYSTEM_WIFI_DFS_CHANNELS,
+    ):
+        assert attr in missing_state.attributes
+        assert missing_state.attributes[attr] is None
+
+    await hass.config_entries.async_unload(entry_missing.entry_id)
+    await hass.config_entries.async_remove(entry_missing.entry_id)
+
+    entry_present = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-present",
+        title="Firewalla (192.0.2.2)",
+        data={
+            CONF_LICENSE: "license-present",
+            CONF_HOST: "192.0.2.2",
+            CONF_GID: "gid-2",
+            CONF_EID: "eid-2",
+            CONF_AID: "aid-2",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry_present.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "globalSysConfig": {
+                    "stp": {"enable": True, "protocol": "rstp"},
+                    "stormControl": True,
+                    "flowControl": False,
+                    "lldpd": {"enabled": True},
+                    "autoSteer": True,
+                    "autoOptimizeWifi": {
+                        "enabled": False,
+                        "cron": "0 3 * * *",
+                        "radios": ["5g"],
+                    },
+                    "useDfsChannels": True,
+                    "maxComp": True,
+                    "disLegacyConfig": {},
+                }
+            }
+        },
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry_present.entry_id)
+        await hass.async_block_till_done()
+
+    present_state = _binary_sensor_state_for_unique_suffix(
+        hass, "_system_status_binary_sensor"
+    )
+    assert present_state.attributes[ATTR_SYSTEM_STP_ENABLED] is True
+    assert present_state.attributes[ATTR_SYSTEM_STP_PROTOCOL] == "rstp"
+    assert present_state.attributes[ATTR_SYSTEM_STORM_CONTROL] is True
+    assert present_state.attributes[ATTR_SYSTEM_FLOW_CONTROL] is False
+    assert present_state.attributes[ATTR_SYSTEM_LLDP_ENABLED] is True
+    assert present_state.attributes[ATTR_SYSTEM_WIFI_AUTO_STEER] is True
+    assert present_state.attributes[ATTR_SYSTEM_WIFI_AUTO_OPTIMIZE] is False
+    assert present_state.attributes[ATTR_SYSTEM_WIFI_DFS_CHANNELS] is True
+    assert "maxComp" not in present_state.attributes
+    assert "disLegacyConfig" not in present_state.attributes
