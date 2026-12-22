@@ -56,6 +56,8 @@ Firewalla Local can expose these main surface areas:
   sensors for every wireless network when Firewalla AP7 access points are present
 - per-AP system-status, health, client, radio, and diagnostic entities on a dedicated
   device per access point when Firewalla AP7 access points are present
+- per-switch status and per-port VLAN configuration attributes on a dedicated
+  device per Firewalla switch when Firewalla switches are present
 - watched-device binary sensors for selected endpoints
 - watched-user usage sensors for selected Firewalla users
 - alarm-active and active-alarm-count entities with bounded category summaries
@@ -601,6 +603,10 @@ The system-status entity exposes stable attributes such as:
 - `ports` with per-port link state, speed (Mbps), and MAC address
 - `bluetooth_mac` for the box's Bluetooth radio
 - `timezone` for the box's configured time zone
+- controller-wide switch and Wi-Fi flags (`stp_enabled`, `stp_protocol`,
+  `storm_control`, `flow_control`, `lldp_enabled`, `wifi_auto_steer`,
+  `wifi_auto_optimize`, `wifi_dfs_channels`; `null` when `globalSysConfig` is
+  absent)
 - `runtime_data_updated_at` showing when the current runtime snapshot was last
   refreshed successfully
 
@@ -873,6 +879,36 @@ management screen.
 > not yet exposed as a toggle switch; per-AP wireless control remains a
 > separate, deferred surface. The per-SSID toggle switches (documented in the
 > previous section) provide global wireless control across all APs.
+
+## Per-switch monitoring
+
+When Firewalla switches (`fwsw-*` models) are managed by the box's AP controller,
+the integration creates one Home Assistant device per switch, linked to the main
+Firewalla box device as its parent.
+
+Each switch device exposes:
+
+- **Switch Status** binary sensor — reflects whether the switch is currently
+  present in the runtime payload (no AP-only Health or radio entities are
+  created for switches). Existing installs upgrading from 2.6.1 keep the same
+  entity ID and unique ID while the display name updates from **AP Status** to
+  **Switch Status**.
+
+The **Switch Status** attributes include:
+
+- `switch_name`, `switch_model`, `firmware_version`, and `ip_address`
+- `ports` — numerically sorted list of configured switch port numbers
+- per-port VLAN configuration, sorted numerically for each port `<n>` in
+  `ports`:
+  - `port_<n>_pvid` — port VLAN ID (`int` or `null`)
+  - `port_<n>_untagged` — list of untagged VLAN IDs
+  - `port_<n>_tagged` — list of tagged VLAN IDs
+  - `port_<n>_network` — resolved Firewalla network name for the port's
+    `lanUid`, or `null` when unknown
+
+> Note: this phase exposes static switch identity and per-port VLAN
+> configuration only (read-only). Live switch telemetry (Phase 2) is deferred
+> and depends on a 2.6.1+ diagnostics dump (issue #3).
 
 ## Watched-host monitoring
 

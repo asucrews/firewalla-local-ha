@@ -78,6 +78,26 @@ _RAW_RSSI_KEY: Final = "rssi"
 _RAW_SNR_KEY: Final = "snr"
 _RAW_TX_RATE_KEY: Final = "txRate"
 _RAW_RX_RATE_KEY: Final = "rxRate"
+_RAW_VER_KEY: Final = "ver"
+_RAW_IP_KEY: Final = "ip"
+_RAW_SWITCH_SYS_CONFIG_KEY: Final = "switchSysConfig"
+_RAW_PORT_SETTINGS_KEY: Final = "portSettings"
+_RAW_PVID_KEY: Final = "pvid"
+_RAW_UNTAGGED_KEY: Final = "untagged"
+_RAW_TAGGED_KEY: Final = "tagged"
+_RAW_APP_KEY: Final = "app"
+_RAW_LAN_UID_KEY: Final = "lanUid"
+_RAW_GLOBAL_SYS_CONFIG_KEY: Final = "globalSysConfig"
+_RAW_STP_KEY: Final = "stp"
+_RAW_ENABLE_KEY: Final = "enable"
+_RAW_PROTOCOL_KEY: Final = "protocol"
+_RAW_STORM_CONTROL_KEY: Final = "stormControl"
+_RAW_FLOW_CONTROL_KEY: Final = "flowControl"
+_RAW_LLDPD_KEY: Final = "lldpd"
+_RAW_ENABLED_KEY: Final = "enabled"
+_RAW_AUTO_STEER_KEY: Final = "autoSteer"
+_RAW_AUTO_OPTIMIZE_WIFI_KEY: Final = "autoOptimizeWifi"
+_RAW_USE_DFS_CHANNELS_KEY: Final = "useDfsChannels"
 
 _CANONICAL_BAND_ORDER: Final = {"2g": 0, "5g": 1, "6g": 2}
 
@@ -90,11 +110,23 @@ def _as_str(value: object) -> str | None:
     return stripped or None
 
 
+def _as_bool(value: object) -> bool | None:
+    """Return a bool or None."""
+    return value if isinstance(value, bool) else None
+
+
 def _as_int(value: object) -> int | None:
     """Return an int (excluding bool) or None."""
     if isinstance(value, bool):
         return None
     return value if isinstance(value, int) else None
+
+
+def _as_int_tuple(value: object) -> tuple[int, ...]:
+    """Return a tuple of ints (excluding bool) from a list payload."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in (_as_int(raw) for raw in value) if item is not None)
 
 
 def _as_float(value: object) -> float | None:
@@ -178,8 +210,33 @@ class FirewallaSsidProfile:
         return self.profile_uuid
 
 
+@dataclass(slots=True, frozen=True)
+class FirewallaApcGlobalConfig:
+    """Normalized controller-wide switch and Wi-Fi flags from apc.globalSysConfig."""
+
+    stp_enabled: bool | None = None
+    stp_protocol: str | None = None
+    storm_control: bool | None = None
+    flow_control: bool | None = None
+    lldp_enabled: bool | None = None
+    wifi_auto_steer: bool | None = None
+    wifi_auto_optimize: bool | None = None
+    wifi_dfs_channels: bool | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaSwitchPortSetting:
+    """Normalized switch port VLAN configuration from switchSysConfig.portSettings."""
+
+    port: int
+    pvid: int | None = None
+    untagged: tuple[int, ...] = ()
+    tagged: tuple[int, ...] = ()
+    lan_uid: str | None = None
+
+
 class FirewallaAccessPoint:
-    """Normalized view of one AP7 access point."""
+    """Normalized view of one AP7 access point or Firewalla switch."""
 
     __slots__ = (
         "asset_id",
@@ -189,11 +246,14 @@ class FirewallaAccessPoint:
         "client_count",
         "country",
         "disable_acl",
+        "firmware_version",
+        "ip_address",
         "led",
         "mesh_mode",
         "model",
         "name",
         "pause_wifi",
+        "port_settings",
         "timezone",
         "tx_power",
         "tx_power_by_band",
@@ -217,8 +277,11 @@ class FirewallaAccessPoint:
         pause_wifi: bool | None,
         disable_acl: bool | None,
         client_count: int | None,
+        firmware_version: str | None = None,
+        ip_address: str | None = None,
+        port_settings: tuple[FirewallaSwitchPortSetting, ...] = (),
     ) -> None:
-        """Initialize one access point."""
+        """Initialize one access point or switch."""
         self.asset_id = asset_id
         self.name = name
         self.model = model
@@ -236,6 +299,9 @@ class FirewallaAccessPoint:
         self.pause_wifi = pause_wifi
         self.disable_acl = disable_acl
         self.client_count = client_count
+        self.firmware_version = firmware_version
+        self.ip_address = ip_address
+        self.port_settings = port_settings
 
     def is_access_point(self, *, has_live: bool = False) -> bool:
         """Return whether this asset is a Wi-Fi access point (not a switch)."""
@@ -247,6 +313,11 @@ class FirewallaAccessPoint:
             if normalized.startswith("fwsw"):
                 return False
         return has_live
+
+    def is_switch(self) -> bool:
+        """Return whether this asset is a Firewalla switch (model starts with fwsw)."""
+        model = _as_str(self.model)
+        return model is not None and model.lower().startswith("fwsw")
 
 
 @dataclass(slots=True, frozen=True)
@@ -348,6 +419,7 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         self._ssid_tx_bytes: dict[str, int] = {}
         self._ssid_rx_bytes: dict[str, int] = {}
         self._has_sta_data: bool = False
+        self._global_sys_config: FirewallaApcGlobalConfig | None = None
 
     def handle_refresh(self, payload: Mapping[str, object]) -> None:
         """Store the latest raw init payload for wireless reads."""
@@ -359,6 +431,7 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         client_counts = self._build_ap_client_counts()
         for ap in self._access_points:
             ap.client_count = client_counts.get(ap.asset_id)
+        self._global_sys_config = self._parse_global_sys_config()
 
     def _get_apc(self) -> dict[str, Any]:
         """Return the current ``networkConfig.apc`` value or an empty dict."""
@@ -447,6 +520,10 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         """Return the current AP7 access points from the cached parse."""
         return self._access_points
 
+    def get_global_sys_config(self) -> FirewallaApcGlobalConfig | None:
+        """Return controller-wide switch and Wi-Fi flags from apc.globalSysConfig."""
+        return self._global_sys_config
+
     def get_access_points_live(self) -> tuple[FirewallaAccessPointLive, ...]:
         """Return the live AP7 views from the cached parse."""
         return tuple(self._access_points_live.values())
@@ -463,6 +540,11 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         return ap.is_access_point(
             has_live=self.get_access_point_live(asset_id) is not None
         )
+
+    def is_switch(self, asset_id: str) -> bool:
+        """Return whether a configured asset is a Firewalla switch."""
+        ap = self.get_access_point(asset_id)
+        return ap is not None and ap.is_switch()
 
     def get_sta_connections(self) -> tuple[FirewallaStaConnection, ...]:
         """Return per-host Wi-Fi connection views parsed from hosts[].staInfo."""
@@ -537,6 +619,71 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 result[band] = power
         return result
 
+    def _parse_global_sys_config(self) -> FirewallaApcGlobalConfig | None:
+        """Parse controller-wide switch and Wi-Fi settings from apc.globalSysConfig."""
+        apc = self._get_apc()
+        raw_global = apc.get(_RAW_GLOBAL_SYS_CONFIG_KEY)
+        if not isinstance(raw_global, dict):
+            return None
+
+        raw_stp = raw_global.get(_RAW_STP_KEY)
+        stp = raw_stp if isinstance(raw_stp, dict) else {}
+        raw_lldpd = raw_global.get(_RAW_LLDPD_KEY)
+        lldpd = raw_lldpd if isinstance(raw_lldpd, dict) else {}
+        raw_auto_opt = raw_global.get(_RAW_AUTO_OPTIMIZE_WIFI_KEY)
+        auto_opt = raw_auto_opt if isinstance(raw_auto_opt, dict) else {}
+
+        return FirewallaApcGlobalConfig(
+            stp_enabled=_as_bool(stp.get(_RAW_ENABLE_KEY)),
+            stp_protocol=_as_str(stp.get(_RAW_PROTOCOL_KEY)),
+            storm_control=_as_bool(raw_global.get(_RAW_STORM_CONTROL_KEY)),
+            flow_control=_as_bool(raw_global.get(_RAW_FLOW_CONTROL_KEY)),
+            lldp_enabled=_as_bool(lldpd.get(_RAW_ENABLED_KEY)),
+            wifi_auto_steer=_as_bool(raw_global.get(_RAW_AUTO_STEER_KEY)),
+            wifi_auto_optimize=_as_bool(auto_opt.get(_RAW_ENABLED_KEY)),
+            wifi_dfs_channels=_as_bool(raw_global.get(_RAW_USE_DFS_CHANNELS_KEY)),
+        )
+
+    @staticmethod
+    def _parse_switch_port_settings(
+        raw_asset: Mapping[str, object],
+    ) -> tuple[FirewallaSwitchPortSetting, ...]:
+        """Parse switchSysConfig.portSettings sorted numerically by port."""
+        raw_switch_sys_config = raw_asset.get(_RAW_SWITCH_SYS_CONFIG_KEY)
+        if not isinstance(raw_switch_sys_config, dict):
+            return ()
+        raw_port_settings = raw_switch_sys_config.get(_RAW_PORT_SETTINGS_KEY)
+        if not isinstance(raw_port_settings, dict):
+            return ()
+
+        ports: list[FirewallaSwitchPortSetting] = []
+        for raw_port_key, raw_port_value in raw_port_settings.items():
+            if not isinstance(raw_port_key, str) or not isinstance(
+                raw_port_value, dict
+            ):
+                continue
+            stripped_key = raw_port_key.strip()
+            if not stripped_key.isascii() or not stripped_key.isdigit():
+                continue
+            port_num = int(stripped_key)
+            raw_app = raw_port_value.get(_RAW_APP_KEY)
+            lan_uid = (
+                _as_str(raw_app.get(_RAW_LAN_UID_KEY))
+                if isinstance(raw_app, dict)
+                else None
+            )
+            ports.append(
+                FirewallaSwitchPortSetting(
+                    port=port_num,
+                    pvid=_as_int(raw_port_value.get(_RAW_PVID_KEY)),
+                    untagged=_as_int_tuple(raw_port_value.get(_RAW_UNTAGGED_KEY)),
+                    tagged=_as_int_tuple(raw_port_value.get(_RAW_TAGGED_KEY)),
+                    lan_uid=lan_uid,
+                )
+            )
+        ports.sort(key=lambda item: item.port)
+        return tuple(ports)
+
     def _parse_base_access_points(self) -> tuple[FirewallaAccessPoint, ...]:
         """Parse configured AP7 access points from networkConfig.apc.assets."""
         apc = self._get_apc()
@@ -610,6 +757,9 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                         else None
                     ),
                     client_count=None,
+                    firmware_version=_as_str(raw_asset.get(_RAW_VER_KEY)),
+                    ip_address=_as_str(raw_asset.get(_RAW_IP_KEY)),
+                    port_settings=self._parse_switch_port_settings(raw_asset),
                 )
             )
         return tuple(access_points)

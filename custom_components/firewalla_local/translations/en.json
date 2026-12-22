@@ -306,6 +306,30 @@
           },
           "online_window_seconds": {
             "name": "Online window (seconds)"
+          },
+          "stp_enabled": {
+            "name": "STP enabled"
+          },
+          "stp_protocol": {
+            "name": "STP protocol"
+          },
+          "storm_control": {
+            "name": "Storm control"
+          },
+          "flow_control": {
+            "name": "Flow control"
+          },
+          "lldp_enabled": {
+            "name": "LLDP enabled"
+          },
+          "wifi_auto_steer": {
+            "name": "WiFi auto-steer"
+          },
+          "wifi_auto_optimize": {
+            "name": "WiFi auto-optimize"
+          },
+          "wifi_dfs_channels": {
+            "name": "WiFi DFS channels"
           }
         }
       },
@@ -411,6 +435,35 @@
             "name": "Purpose",
             "state": {
               "purpose_ap_health": "Shows whether the Firewalla access point reports an unhealthy condition"
+            }
+          }
+        }
+      },
+      "switch_status": {
+        "name": "Switch Status",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "switch_name": {
+            "name": "Switch name"
+          },
+          "switch_model": {
+            "name": "Switch model"
+          },
+          "firmware_version": {
+            "name": "Firmware version"
+          },
+          "ip_address": {
+            "name": "IP address"
+          },
+          "ports": {
+            "name": "Ports"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_switch_status": "Shows whether the Firewalla switch is available and exposes its status"
             }
           }
         }

@@ -72,6 +72,11 @@ from .const import (
     ATTR_SSID_PAUSED,
     ATTR_SSID_VLAN_ID,
     ATTR_SSID_WPA3,
+    ATTR_SWITCH_FIRMWARE_VERSION,
+    ATTR_SWITCH_IP_ADDRESS,
+    ATTR_SWITCH_MODEL,
+    ATTR_SWITCH_NAME,
+    ATTR_SWITCH_PORTS,
     ATTR_SYSTEM_BLUETOOTH_MAC,
     ATTR_SYSTEM_BOOT_COMPLETE,
     ATTR_SYSTEM_BOX_IMAGE_CODENAME,
@@ -82,15 +87,20 @@ from .const import (
     ATTR_SYSTEM_DDNS,
     ATTR_SYSTEM_DISK_USAGE_PERCENT_BY_MOUNT,
     ATTR_SYSTEM_FIRMWARE_RELEASE_TYPE,
+    ATTR_SYSTEM_FLOW_CONTROL,
     ATTR_SYSTEM_HOSTS_OFFLINE,
     ATTR_SYSTEM_HOSTS_ONLINE,
     ATTR_SYSTEM_HOSTS_TOTAL,
+    ATTR_SYSTEM_LLDP_ENABLED,
     ATTR_SYSTEM_MEMORY_FREE_MB,
     ATTR_SYSTEM_MEMORY_USAGE_PERCENT,
     ATTR_SYSTEM_PORTS,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT_TIMESTAMP,
     ATTR_SYSTEM_SOFTWARE_VERSION,
+    ATTR_SYSTEM_STORM_CONTROL,
+    ATTR_SYSTEM_STP_ENABLED,
+    ATTR_SYSTEM_STP_PROTOCOL,
     ATTR_SYSTEM_TIMEZONE,
     ATTR_SYSTEM_UPTIME,
     ATTR_SYSTEM_UPTIME_SECONDS,
@@ -100,6 +110,9 @@ from .const import (
     ATTR_SYSTEM_WAN_IP,
     ATTR_SYSTEM_WAN_IPS,
     ATTR_SYSTEM_WAN_ROUTING,
+    ATTR_SYSTEM_WIFI_AUTO_OPTIMIZE,
+    ATTR_SYSTEM_WIFI_AUTO_STEER,
+    ATTR_SYSTEM_WIFI_DFS_CHANNELS,
     ATTR_WAN_FAILOVER_ACTIVE_WAN,
     ATTR_WAN_FAILOVER_MODE,
     ATTR_WAN_FAILOVER_PRIMARY,
@@ -137,6 +150,7 @@ from .const import (
     TRANS_KEY_ENTITY_BINARY_SENSOR_AP_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_NETWORK,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SSID,
+    TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SYSTEM_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_WAN_FAILOVER,
     TRANS_KEY_ENTITY_BINARY_SENSOR_WATCHED_DEVICE,
@@ -145,6 +159,7 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_STATUS,
     TRANS_KEY_PURPOSE_NETWORK,
     TRANS_KEY_PURPOSE_SSID,
+    TRANS_KEY_PURPOSE_SWITCH_STATUS,
     TRANS_KEY_PURPOSE_SYSTEM_BOOT_STATUS,
     TRANS_KEY_PURPOSE_WAN_FAILOVER,
     TRANS_KEY_PURPOSE_WATCHED_DEVICE_CONNECTIVITY,
@@ -262,6 +277,7 @@ class FirewallaSystemStatusBinarySensor(FirewallaEntity, BinarySensorEntity):
     def extra_state_attributes(self) -> dict[str, object]:
         """Return stable system-status metadata attributes."""
         system_status = self.system_status
+        global_config = self.wireless_manager.get_global_sys_config()
         return {
             **self.build_state_attributes(TRANS_KEY_PURPOSE_SYSTEM_BOOT_STATUS),
             **self.build_activity_basis_attributes(),
@@ -340,6 +356,30 @@ class FirewallaSystemStatusBinarySensor(FirewallaEntity, BinarySensorEntity):
             ATTR_SYSTEM_BLUETOOTH_MAC: self._build_bluetooth_mac_attribute(),
             ATTR_SYSTEM_TIMEZONE: (
                 system_status.timezone_name if system_status is not None else None
+            ),
+            ATTR_SYSTEM_STP_ENABLED: (
+                global_config.stp_enabled if global_config is not None else None
+            ),
+            ATTR_SYSTEM_STP_PROTOCOL: (
+                global_config.stp_protocol if global_config is not None else None
+            ),
+            ATTR_SYSTEM_STORM_CONTROL: (
+                global_config.storm_control if global_config is not None else None
+            ),
+            ATTR_SYSTEM_FLOW_CONTROL: (
+                global_config.flow_control if global_config is not None else None
+            ),
+            ATTR_SYSTEM_LLDP_ENABLED: (
+                global_config.lldp_enabled if global_config is not None else None
+            ),
+            ATTR_SYSTEM_WIFI_AUTO_STEER: (
+                global_config.wifi_auto_steer if global_config is not None else None
+            ),
+            ATTR_SYSTEM_WIFI_AUTO_OPTIMIZE: (
+                global_config.wifi_auto_optimize if global_config is not None else None
+            ),
+            ATTR_SYSTEM_WIFI_DFS_CHANNELS: (
+                global_config.wifi_dfs_channels if global_config is not None else None
             ),
         }
 
@@ -492,18 +532,29 @@ class _FirewallaAccessPointBinarySensor(FirewallaEntity, BinarySensorEntity):
 
 
 class FirewallaAccessPointStatusBinarySensor(_FirewallaAccessPointBinarySensor):
-    """Expose one AP7 access-point system-status binary sensor surface."""
+    """Expose one AP7 access-point or Firewalla switch status binary sensor."""
 
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_translation_key = TRANS_KEY_ENTITY_BINARY_SENSOR_AP_STATUS
 
     def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
-        """Initialize one access-point status binary sensor."""
+        """Initialize one access-point or switch status binary sensor."""
         super().__init__(entry, asset_id)
+        self._is_switch = self.wireless_manager.is_switch(asset_id)
+        if self._is_switch:
+            self._attr_translation_key = TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_STATUS
         self._attr_unique_id = self.integration_manager.build_entity_unique_id(
             object_id=f"ap_{asset_id}_system_status",
             suffix=ENTITY_SUFFIX_BINARY_SENSOR,
         )
+
+    @property
+    def _is_switch_asset(self) -> bool:
+        """Return whether this entity represents a Firewalla switch."""
+        ap = self._ap
+        if ap is not None:
+            return ap.is_switch()
+        return self._is_switch
 
     @property
     def _ap_status(self) -> FirewallaAccessPointStatus | None:
@@ -512,12 +563,46 @@ class FirewallaAccessPointStatusBinarySensor(_FirewallaAccessPointBinarySensor):
 
     @property
     def is_on(self) -> bool | None:
-        """Return whether access-point status data is currently available."""
+        """Return whether access-point or switch status data is currently available."""
+        if self._is_switch_asset:
+            return self._ap is not None
         return self._ap_status is not None
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:
-        """Return stable access-point status metadata attributes."""
+        """Return stable access-point or switch status metadata attributes."""
+        if self._is_switch_asset:
+            ap = self._ap
+            attributes: dict[str, object] = {
+                **self.build_state_attributes(TRANS_KEY_PURPOSE_SWITCH_STATUS),
+                ATTR_SWITCH_NAME: ap.name if ap is not None else None,
+                ATTR_SWITCH_MODEL: ap.model if ap is not None else None,
+                ATTR_SWITCH_FIRMWARE_VERSION: (
+                    ap.firmware_version if ap is not None else None
+                ),
+                ATTR_SWITCH_IP_ADDRESS: ap.ip_address if ap is not None else None,
+                ATTR_SWITCH_PORTS: (
+                    [port.port for port in ap.port_settings] if ap is not None else None
+                ),
+            }
+            if ap is not None and ap.port_settings:
+                network_names_by_uuid = {
+                    network.uuid: network.name
+                    for network in self.integration_manager.get_networks()
+                }
+                for port_setting in ap.port_settings:
+                    port_num = port_setting.port
+                    attributes[f"port_{port_num}_pvid"] = port_setting.pvid
+                    attributes[f"port_{port_num}_untagged"] = list(
+                        port_setting.untagged
+                    )
+                    attributes[f"port_{port_num}_tagged"] = list(port_setting.tagged)
+                    attributes[f"port_{port_num}_network"] = (
+                        network_names_by_uuid.get(port_setting.lan_uid)
+                        if port_setting.lan_uid is not None
+                        else None
+                    )
+            return attributes
         ap_status = self._ap_status
         return {
             **self.build_state_attributes(TRANS_KEY_PURPOSE_AP_STATUS),

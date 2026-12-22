@@ -630,6 +630,152 @@ def test_is_access_point_rules() -> None:
     ap_fwsw = manager.get_access_point("02:00:00:00:02:01")
     ap_none = manager.get_access_point("02:00:00:00:04:01")
     assert ap_fwap is not None and ap_fwap.is_access_point(has_live=False) is True
+    assert ap_fwap.is_switch() is False
     assert ap_fwsw is not None and ap_fwsw.is_access_point(has_live=True) is False
+    assert ap_fwsw.is_switch() is True
+    assert manager.is_switch("02:00:00:00:02:01") is True
+    assert manager.is_switch("02:00:00:00:01:01") is False
+    assert manager.is_switch("02:00:00:00:99:99") is False
     assert ap_none is not None and ap_none.is_access_point(has_live=True) is True
+    assert ap_none.is_switch() is False
     assert ap_none is not None and ap_none.is_access_point(has_live=False) is False
+
+
+def test_switch_fields_and_port_settings_parsing() -> None:
+    """Test switch fields (ver, ip, ports) and malformed portSettings handling."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:02:01": {
+                        "model": " FWSW-B ",
+                        "ver": "0.6.35",
+                        "iVer": "1.11.2",
+                        "ip": "192.0.2.20",
+                        "sysConfig": {"name": "Core Switch"},
+                        "switchSysConfig": {
+                            "portSettings": {
+                                "10": {
+                                    "pvid": 10,
+                                    "untagged": [10],
+                                    "tagged": [20, 30],
+                                    "app": {"lanUid": "net-10"},
+                                },
+                                "2": {
+                                    "pvid": 1,
+                                    "untagged": [1, True, "bad", 2.5],
+                                    "tagged": [False, 10, 20],
+                                    "app": {"lanUid": "net-lan"},
+                                },
+                                "bad-port": {"pvid": 1},
+                                "-1": {"pvid": 1},
+                                "3": "not-a-dict",
+                                "4": {
+                                    "pvid": True,
+                                    "untagged": "not-a-list",
+                                    "tagged": None,
+                                    "app": "bad",
+                                },
+                            }
+                        },
+                    }
+                }
+            }
+        }
+    }
+
+    manager.handle_refresh(payload)
+
+    sw = manager.get_access_point("02:00:00:00:02:01")
+    assert sw is not None
+    assert sw.is_switch() is True
+    assert sw.is_access_point(has_live=False) is False
+    assert sw.name == "Core Switch"
+    assert sw.model == " FWSW-B "
+    assert sw.firmware_version == "0.6.35"
+    assert sw.ip_address == "192.0.2.20"
+    assert [p.port for p in sw.port_settings] == [2, 4, 10]
+    assert sw.port_settings[0].pvid == 1
+    assert sw.port_settings[0].untagged == (1,)
+    assert sw.port_settings[0].tagged == (10, 20)
+    assert sw.port_settings[0].lan_uid == "net-lan"
+    assert sw.port_settings[1].pvid is None
+    assert sw.port_settings[1].untagged == ()
+    assert sw.port_settings[1].tagged == ()
+    assert sw.port_settings[1].lan_uid is None
+    assert sw.port_settings[2].pvid == 10
+    assert sw.port_settings[2].lan_uid == "net-10"
+
+
+def test_global_sys_config_parsing() -> None:
+    """Test parsing of controller-wide globalSysConfig flags and missing/bad values."""
+    manager = _make_manager()
+
+    # Missing globalSysConfig -> None
+    manager.handle_refresh({"networkConfig": {"apc": {}}})
+    assert manager.get_global_sys_config() is None
+
+    # Valid globalSysConfig
+    manager.handle_refresh(
+        {
+            "networkConfig": {
+                "apc": {
+                    "globalSysConfig": {
+                        "stp": {"enable": True, "protocol": "rstp"},
+                        "stormControl": False,
+                        "flowControl": True,
+                        "lldpd": {"enabled": True},
+                        "autoSteer": False,
+                        "autoOptimizeWifi": {
+                            "enabled": True,
+                            "cron": "0 3 * * *",
+                            "radios": ["2g", "5g"],
+                        },
+                        "useDfsChannels": True,
+                        "maxComp": True,
+                        "disLegacyConfig": {"foo": "bar"},
+                    }
+                }
+            }
+        }
+    )
+    cfg = manager.get_global_sys_config()
+    assert cfg is not None
+    assert cfg.stp_enabled is True
+    assert cfg.stp_protocol == "rstp"
+    assert cfg.storm_control is False
+    assert cfg.flow_control is True
+    assert cfg.lldp_enabled is True
+    assert cfg.wifi_auto_steer is False
+    assert cfg.wifi_auto_optimize is True
+    assert cfg.wifi_dfs_channels is True
+
+    # Malformed values -> None without raising
+    manager.handle_refresh(
+        {
+            "networkConfig": {
+                "apc": {
+                    "globalSysConfig": {
+                        "stp": {"enable": 1, "protocol": 123},
+                        "stormControl": "yes",
+                        "flowControl": 0,
+                        "lldpd": "bad",
+                        "autoSteer": None,
+                        "autoOptimizeWifi": {"enabled": "true"},
+                        "useDfsChannels": 1,
+                    }
+                }
+            }
+        }
+    )
+    bad_cfg = manager.get_global_sys_config()
+    assert bad_cfg is not None
+    assert bad_cfg.stp_enabled is None
+    assert bad_cfg.stp_protocol is None
+    assert bad_cfg.storm_control is None
+    assert bad_cfg.flow_control is None
+    assert bad_cfg.lldp_enabled is None
+    assert bad_cfg.wifi_auto_steer is None
+    assert bad_cfg.wifi_auto_optimize is None
+    assert bad_cfg.wifi_dfs_channels is None
