@@ -63,6 +63,7 @@ from ..models import (
     FirewallaSpeedTestResult,
     FirewallaSystemInfo,
     FirewallaSystemPortState,
+    FirewallaSystemSettings,
     FirewallaSystemStatus,
     FirewallaUpnpMapping,
     FirewallaUpnpSummary,
@@ -132,6 +133,11 @@ _RAW_WEAK_PASSWORD_SCAN_KEY: Final = "weakPasswordScanResult"
 _RAW_RECENT_BLOCK_STATS_KEY: Final = "recentBlockStatsAggr"
 _RAW_DAILY_INBOUND_BLOCK_STATS_KEY: Final = "dailyInboundBlockStats"
 _RAW_SCAN_KEY: Final = "scan"
+_RAW_DOH_CONFIG_KEY: Final = "dohConfig"
+_RAW_SAFE_SEARCH_CONFIG_KEY: Final = "safeSearchConfig"
+_RAW_REMOTE_SUPPORT_KEY: Final = "remoteSupport"
+_RAW_RELEASE_TYPE_KEY: Final = "releaseType"
+_RAW_NO_AUTO_UPGRADE_KEY: Final = "no_auto_upgrade"
 _MAX_SECURITY_ATTRIBUTE_LIST_ITEMS: Final = 20
 _TOP_INBOUND_REGION_LIMIT: Final = 5
 _RAW_WAN_INTERFACE_NAME_KEY: Final = "wan_intf_name"
@@ -662,6 +668,54 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         """Return the enabled monthly data plan for one WAN UUID, if any."""
         plans = self.get_wan_data_plans(wan_uuid=wan_uuid)
         return plans[0] if plans else None
+
+    def get_system_settings(self) -> FirewallaSystemSettings:
+        """Return normalized appliance settings from the latest init payload."""
+        payload = self.coordinator.last_init_payload or {}
+
+        doh_servers: tuple[str, ...] | None = None
+        doh_kill_switch: bool | None = None
+        raw_doh = payload.get(_RAW_DOH_CONFIG_KEY)
+        if isinstance(raw_doh, Mapping):
+            raw_servers = raw_doh.get("selectedServers")
+            if isinstance(raw_servers, list):
+                doh_servers = tuple(
+                    server
+                    for item in raw_servers
+                    if (server := normalized_string(item)) is not None
+                )
+            doh_kill_switch = normalized_bool(raw_doh.get("killSwitch"))
+
+        safe_search: dict[str, bool] | None = None
+        raw_safe_search = payload.get(_RAW_SAFE_SEARCH_CONFIG_KEY)
+        if isinstance(raw_safe_search, Mapping):
+            parsed_safe_search: dict[str, bool] = {}
+            for raw_engine, raw_state in raw_safe_search.items():
+                engine = normalized_string(raw_engine)
+                if engine is None:
+                    continue
+                if isinstance(raw_state, bool):
+                    parsed_safe_search[engine] = raw_state
+                elif isinstance(raw_state, str):
+                    lowered = raw_state.strip().casefold()
+                    if lowered == "on":
+                        parsed_safe_search[engine] = True
+                    elif lowered == "off":
+                        parsed_safe_search[engine] = False
+            if parsed_safe_search or len(raw_safe_search) == 0:
+                safe_search = parsed_safe_search
+
+        raw_no_auto = normalized_bool(payload.get(_RAW_NO_AUTO_UPGRADE_KEY))
+        auto_upgrade = (not raw_no_auto) if raw_no_auto is not None else None
+
+        return FirewallaSystemSettings(
+            doh_servers=doh_servers,
+            doh_kill_switch=doh_kill_switch,
+            safe_search=safe_search,
+            remote_support=normalized_bool(payload.get(_RAW_REMOTE_SUPPORT_KEY)),
+            release_type=normalized_string(payload.get(_RAW_RELEASE_TYPE_KEY)),
+            auto_upgrade=auto_upgrade,
+        )
 
     def get_weak_password_scan_summary(
         self,

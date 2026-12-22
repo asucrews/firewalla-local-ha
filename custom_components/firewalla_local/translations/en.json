@@ -332,6 +332,24 @@
           },
           "wifi_dfs_channels": {
             "name": "WiFi DFS channels"
+          },
+          "doh_servers": {
+            "name": "DoH servers"
+          },
+          "doh_kill_switch": {
+            "name": "DoH kill switch"
+          },
+          "safe_search": {
+            "name": "Safe search"
+          },
+          "remote_support": {
+            "name": "Remote support"
+          },
+          "release_type": {
+            "name": "Release type"
+          },
+          "auto_upgrade": {
+            "name": "Auto upgrade"
           }
         }
       },
@@ -1592,6 +1610,34 @@
             "name": "Purpose",
             "state": {
               "purpose_ap_uptime": "Shows when this access point last booted"
+            }
+          }
+        }
+      },
+      "ap_last_firmware_update": {
+        "name": "Last firmware update",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_last_firmware_update": "Shows when this access point last updated its firmware"
+            }
+          }
+        }
+      },
+      "ap_last_config_applied": {
+        "name": "Last config applied",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_last_config_applied": "Shows when this access point last applied configuration changes"
             }
           }
         }

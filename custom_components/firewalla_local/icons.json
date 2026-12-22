@@ -111,6 +111,12 @@
       "ap_uptime": {
         "default": "mdi:clock-outline"
       },
+      "ap_last_firmware_update": {
+        "default": "mdi:update"
+      },
+      "ap_last_config_applied": {
+        "default": "mdi:cog-sync-outline"
+      },
       "ap_latency": {
         "default": "mdi:timer-outline"
       },

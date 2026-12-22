@@ -355,6 +355,18 @@ class FirewallaSystemStatus:
     disk_usage_percent_by_mount: dict[str, int] | None = None
 
 
+@dataclass(slots=True, frozen=True)
+class FirewallaSystemSettings:
+    """Normalized appliance settings surfaced on System Status."""
+
+    doh_servers: tuple[str, ...] | None = None
+    doh_kill_switch: bool | None = None
+    safe_search: dict[str, bool] | None = None
+    remote_support: bool | None = None
+    release_type: str | None = None
+    auto_upgrade: bool | None = None
+
+
 @dataclass(slots=True)
 class FirewallaAccessPointStatus:
     """Normalized system-status state for one AP7 access point."""

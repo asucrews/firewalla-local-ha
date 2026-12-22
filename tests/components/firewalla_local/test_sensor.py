@@ -3726,3 +3726,122 @@ async def test_security_sensors_missing_and_garbage_shapes(
         assert s_inbound.attributes[ATTR_BLOCKED_INBOUND_TOP_REGIONS] == []
         assert s_upnp.state == "0"
         assert s_upnp.attributes[ATTR_UPNP_MAPPINGS] == []
+
+
+async def test_ap_diagnostic_timestamp_sensors_and_reconcile(
+    hass: HomeAssistant,
+) -> None:
+    """Test D6: AP diagnostic timestamps (sec/ms, garbage, AP-only, reconcile)."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-ap-timestamps",
+        title="Firewalla (192.0.2.7)",
+        data={
+            CONF_LICENSE: "license-ap-timestamps",
+            CONF_HOST: "192.0.2.7",
+            CONF_GID: "gid-ap-ts",
+            CONF_EID: "eid-ap-ts",
+            CONF_AID: "aid-ap-ts",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                    "02:00:00:00:01:02": {
+                        "model": "fwap-C",
+                        "sysConfig": {"name": "Office AP"},
+                    },
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Desk Switch"},
+                    },
+                }
+            }
+        },
+        "assets": {
+            "02:00:00:00:01:01": {
+                "imageLastUpdateTs": 1_700_000_000,
+                "lastConfigApplyTs": 1_700_010_000_000,
+            },
+            "02:00:00:00:01:02": {
+                "imageLastUpdateTs": True,
+                "lastConfigApplyTs": "bad",
+            },
+            "02:00:00:00:02:01": {
+                "imageLastUpdateTs": 1_700_000_000,
+                "lastConfigApplyTs": 1_700_010_000,
+            },
+        },
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+
+        s_fw_1 = _state_for_unique_suffix(
+            hass, "sensor", "_ap_02:00:00:00:01:01_last_firmware_update_sensor"
+        )
+        assert s_fw_1.name == "Lab AP Last firmware update"
+        assert s_fw_1.state == datetime.fromtimestamp(1_700_000_000, tz=UTC).isoformat()
+        assert s_fw_1.attributes["device_class"] == "timestamp"
+        assert s_fw_1.attributes.get("state_class") is None
+        assert (
+            registry.async_get(s_fw_1.entity_id).entity_category  # type: ignore[union-attr]
+            == EntityCategory.DIAGNOSTIC
+        )
+
+        s_cfg_1 = _state_for_unique_suffix(
+            hass, "sensor", "_ap_02:00:00:00:01:01_last_config_applied_sensor"
+        )
+        assert s_cfg_1.name == "Lab AP Last config applied"
+        assert (
+            s_cfg_1.state == datetime.fromtimestamp(1_700_010_000, tz=UTC).isoformat()
+        )
+        assert s_cfg_1.attributes["device_class"] == "timestamp"
+        assert (
+            registry.async_get(s_cfg_1.entity_id).entity_category  # type: ignore[union-attr]
+            == EntityCategory.DIAGNOSTIC
+        )
+
+        # Garbage values -> unknown
+        s_fw_2 = _state_for_unique_suffix(
+            hass, "sensor", "_ap_02:00:00:00:01:02_last_firmware_update_sensor"
+        )
+        s_cfg_2 = _state_for_unique_suffix(
+            hass, "sensor", "_ap_02:00:00:00:01:02_last_config_applied_sensor"
+        )
+        assert s_fw_2.state == STATE_UNKNOWN
+        assert s_cfg_2.state == STATE_UNKNOWN
+
+        # Switches must not receive AP timestamp sensors
+        assert not any(
+            "_ap_02:00:00:00:02:01_last_" in e.unique_id
+            for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+        )
+
+        # Reconciler keeps AP timestamp sensors for APs and removes for removed APs
+        im = entry.runtime_data.integration_manager
+        await im.async_reconcile_ap_entities(
+            ("02:00:00:00:01:01", "02:00:00:00:01:02", "02:00:00:00:02:01")
+        )
+        assert registry.async_get(s_fw_1.entity_id) is not None
+        assert registry.async_get(s_cfg_1.entity_id) is not None
+        await im.async_reconcile_ap_entities(("02:00:00:00:01:01",))
+        assert registry.async_get(s_fw_1.entity_id) is not None
+        assert registry.async_get(s_fw_2.entity_id) is None

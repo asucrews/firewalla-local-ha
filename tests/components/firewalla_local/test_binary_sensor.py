@@ -68,10 +68,16 @@ from custom_components.firewalla_local.const import (
     ATTR_SWITCH_MODEL,
     ATTR_SWITCH_NAME,
     ATTR_SWITCH_PORTS,
+    ATTR_SYSTEM_AUTO_UPGRADE,
     ATTR_SYSTEM_BLUETOOTH_MAC,
+    ATTR_SYSTEM_DOH_KILL_SWITCH,
+    ATTR_SYSTEM_DOH_SERVERS,
     ATTR_SYSTEM_FLOW_CONTROL,
     ATTR_SYSTEM_LLDP_ENABLED,
     ATTR_SYSTEM_PORTS,
+    ATTR_SYSTEM_RELEASE_TYPE,
+    ATTR_SYSTEM_REMOTE_SUPPORT,
+    ATTR_SYSTEM_SAFE_SEARCH,
     ATTR_SYSTEM_STORM_CONTROL,
     ATTR_SYSTEM_STP_ENABLED,
     ATTR_SYSTEM_STP_PROTOCOL,
@@ -3300,3 +3306,113 @@ async def test_switch_status_caches_network_lookup_once_per_refresh(
                 == "Third LAN"
             )
             assert spy_direct.call_count == 1
+
+
+async def test_system_status_exposes_settings_attributes(hass: HomeAssistant) -> None:
+    """Test D5: System Status exposes DoH, safe search, remote, release, upgrade."""
+    entry_absent = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-settings-absent",
+        title="Firewalla (192.0.2.10)",
+        data={
+            CONF_LICENSE: "license-settings-absent",
+            CONF_HOST: "192.0.2.10",
+            CONF_GID: "gid-settings-1",
+            CONF_EID: "eid-settings-1",
+            CONF_AID: "aid-settings-1",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry_absent.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value={"policyRules": []}),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry_absent.entry_id)
+        await hass.async_block_till_done()
+
+    absent_state = _binary_sensor_state_for_unique_suffix(
+        hass, "_system_status_binary_sensor"
+    )
+    assert absent_state.attributes[ATTR_SYSTEM_DOH_SERVERS] is None
+    assert absent_state.attributes[ATTR_SYSTEM_DOH_KILL_SWITCH] is None
+    assert absent_state.attributes[ATTR_SYSTEM_SAFE_SEARCH] is None
+    assert absent_state.attributes[ATTR_SYSTEM_REMOTE_SUPPORT] is None
+    assert absent_state.attributes[ATTR_SYSTEM_RELEASE_TYPE] is None
+    assert absent_state.attributes[ATTR_SYSTEM_AUTO_UPGRADE] is None
+
+    await hass.config_entries.async_unload(entry_absent.entry_id)
+    await hass.config_entries.async_remove(entry_absent.entry_id)
+    await hass.async_block_till_done()
+
+    entry_present = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-settings-present",
+        title="Firewalla (192.0.2.11)",
+        data={
+            CONF_LICENSE: "license-settings-present",
+            CONF_HOST: "192.0.2.11",
+            CONF_GID: "gid-settings-2",
+            CONF_EID: "eid-settings-2",
+            CONF_AID: "aid-settings-2",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry_present.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "dohConfig": {
+            "killSwitch": True,
+            "selectedServers": ["Cloudflare", "Quad9", ""],
+            "allServers": ["Cloudflare", "Quad9", "Google"],
+            "customizedServers": [],
+        },
+        "safeSearchConfig": {
+            "bing": "on",
+            "duckduckgo": "off",
+            "google": "ON",
+            "youtube": "off",
+            "ignored": "invalid",
+        },
+        "remoteSupport": False,
+        "releaseType": "production",
+        "no_auto_upgrade": True,
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry_present.entry_id)
+        await hass.async_block_till_done()
+
+    present_state = _binary_sensor_state_for_unique_suffix(
+        hass, "_system_status_binary_sensor"
+    )
+    assert present_state.attributes[ATTR_SYSTEM_DOH_SERVERS] == ["Cloudflare", "Quad9"]
+    assert present_state.attributes[ATTR_SYSTEM_DOH_KILL_SWITCH] is True
+    assert present_state.attributes[ATTR_SYSTEM_SAFE_SEARCH] == {
+        "bing": True,
+        "duckduckgo": False,
+        "google": True,
+        "youtube": False,
+    }
+    assert present_state.attributes[ATTR_SYSTEM_REMOTE_SUPPORT] is False
+    assert present_state.attributes[ATTR_SYSTEM_RELEASE_TYPE] == "production"
+    assert present_state.attributes[ATTR_SYSTEM_AUTO_UPGRADE] is False

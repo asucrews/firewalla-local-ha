@@ -88,6 +88,8 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_AP_CPU_USAGE,
     TRANS_KEY_ENTITY_SENSOR_AP_FREE_MEMORY,
     TRANS_KEY_ENTITY_SENSOR_AP_FREE_STORAGE,
+    TRANS_KEY_ENTITY_SENSOR_AP_LAST_CONFIG_APPLIED,
+    TRANS_KEY_ENTITY_SENSOR_AP_LAST_FIRMWARE_UPDATE,
     TRANS_KEY_ENTITY_SENSOR_AP_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_AP_LOAD_AVERAGE,
     TRANS_KEY_ENTITY_SENSOR_AP_PORT_RX_BYTES,
@@ -133,6 +135,8 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_CPU_USAGE,
     TRANS_KEY_PURPOSE_AP_FREE_MEMORY,
     TRANS_KEY_PURPOSE_AP_FREE_STORAGE,
+    TRANS_KEY_PURPOSE_AP_LAST_CONFIG_APPLIED,
+    TRANS_KEY_PURPOSE_AP_LAST_FIRMWARE_UPDATE,
     TRANS_KEY_PURPOSE_AP_LATENCY,
     TRANS_KEY_PURPOSE_AP_LOAD_AVERAGE,
     TRANS_KEY_PURPOSE_AP_PORT_SPEED,
@@ -264,6 +268,8 @@ async def async_setup_entry(
                 FirewallaAccessPointActiveConnectionsSensor(entry, ap.asset_id),
                 FirewallaAccessPointLoadAverageSensor(entry, ap.asset_id),
                 FirewallaAccessPointFreeStorageSensor(entry, ap.asset_id),
+                FirewallaAccessPointLastFirmwareUpdateSensor(entry, ap.asset_id),
+                FirewallaAccessPointLastConfigAppliedSensor(entry, ap.asset_id),
             )
         )
         if (live := wireless_manager.get_access_point_live(ap.asset_id)) is not None:
@@ -1841,6 +1847,52 @@ class FirewallaAccessPointUptimeSensor(_FirewallaAccessPointLiveSensor):
         """Return the AP boot timestamp."""
         live = self._ap_live
         return live.boot_time if live is not None else None
+
+
+class FirewallaAccessPointLastFirmwareUpdateSensor(_FirewallaAccessPointLiveSensor):
+    """Expose last firmware update timestamp for one AP7 access point."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the AP last-firmware-update timestamp sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="last_firmware_update",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_LAST_FIRMWARE_UPDATE,
+            purpose_key=TRANS_KEY_PURPOSE_AP_LAST_FIRMWARE_UPDATE,
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return UTC timestamp of the AP's last firmware update."""
+        live = self._ap_live
+        return live.last_firmware_update if live is not None else None
+
+
+class FirewallaAccessPointLastConfigAppliedSensor(_FirewallaAccessPointLiveSensor):
+    """Expose last config applied timestamp for one AP7 access point."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the AP last-config-applied timestamp sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="last_config_applied",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_LAST_CONFIG_APPLIED,
+            purpose_key=TRANS_KEY_PURPOSE_AP_LAST_CONFIG_APPLIED,
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return UTC timestamp of the AP's last applied config."""
+        live = self._ap_live
+        return live.last_config_applied if live is not None else None
 
 
 class FirewallaAccessPointLatencySensor(_FirewallaAccessPointLiveSensor):
