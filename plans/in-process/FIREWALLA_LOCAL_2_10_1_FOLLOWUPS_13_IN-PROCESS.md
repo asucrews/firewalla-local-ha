@@ -127,4 +127,13 @@ D2r. When reconcile removes an auto tracker, look at the device its registry ent
 D3r. Remove the D3 detach code. Keep the entity-ID test, but name and comment it as relying on HA's
      restore of `deleted_entities` (a regression guard), not on our code.
 
+CP1 round 2 (2026-12-22): fix commits bc2128e (D2r) and 9b5de19 (D3r).
+- Pre-review (Sonnet): PASS. ruff and mypy clean, pytest 828 passed.
+- Review (Opus): APPROVED.
+Follow-up notes, none of which block, tracked in a new issue:
+- If the setup refresh returns an empty host list, every auto tracker device is deleted. Name and
+  area come back from `deleted_devices`. Add a guard that skips cleanup when the inventory is empty.
+- A helper the user attached to an auto tracker device loses that device link. Document this in
+  USER_GUIDE.
+
 ## Done
