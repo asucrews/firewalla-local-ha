@@ -644,6 +644,16 @@ class FirewallaWanUsageSummary:
 
 
 @dataclass(slots=True, frozen=True)
+class FirewallaWanDataPlan:
+    """Normalized monthly data-plan configuration for one WAN interface."""
+
+    wan_uuid: str
+    wan_name: str
+    total_bytes: int
+    reset_day: int | None = None
+
+
+@dataclass(slots=True, frozen=True)
 class FirewallaWanEventFailure:
     """One normalized WAN-event failure target."""
 

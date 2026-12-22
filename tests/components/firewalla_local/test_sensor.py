@@ -82,6 +82,7 @@ from custom_components.firewalla_local.const import (
     ATTR_SYSTEM_UPTIME_SECONDS,
     ATTR_SYSTEM_WAN_IP,
     ATTR_SYSTEM_WAN_IPS,
+    ATTR_WAN_DATA_PLAN_RESET_DAY,
     ATTR_WATCHED_USER_APP_USAGE_BY_APP,
     ATTR_WATCHED_USER_ASSOCIATED_HOST_COUNT,
     ATTR_WATCHED_USER_ASSOCIATED_HOST_GROUP,
@@ -2791,3 +2792,340 @@ async def test_ap_ports_and_extras_entities_switches_and_reconcile(
     assert registry.async_get(office_ecm.entity_id) is None
     assert registry.async_get(office_load.entity_id) is None
     assert registry.async_get(office_storage.entity_id) is None
+
+
+async def test_wan_monthly_usage_and_data_plan_sensors(hass: HomeAssistant) -> None:
+    """Test D1 monthly WAN usage and D2 data plan sensors, edge cases, and reconcile."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    def _wan_payload(
+        *,
+        usage: dict[str, object],
+        data_plan: object,
+    ) -> dict[str, object]:
+        return {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "networkConfig": {
+                "interface": {
+                    "phy": {
+                        "eth0": {
+                            "meta": {
+                                "name": "ISP Primary",
+                                "type": "wan",
+                                "uuid": "wan-uuid-1",
+                            }
+                        },
+                        "eth1": {
+                            "meta": {
+                                "name": "ISP Backup",
+                                "type": "wan",
+                                "uuid": "wan-uuid-2",
+                            }
+                        },
+                        "eth2": {
+                            "meta": {
+                                "name": "ISP Disabled",
+                                "type": "wan",
+                                "uuid": "wan-uuid-3",
+                            }
+                        },
+                        "eth3": {
+                            "meta": {
+                                "name": "ISP Zero",
+                                "type": "wan",
+                                "uuid": "wan-uuid-4",
+                            }
+                        },
+                    }
+                }
+            },
+            "networkProfiles": {
+                "wan-uuid-1": {"intf": "eth0"},
+                "wan-uuid-2": {"intf": "eth1"},
+                "wan-uuid-3": {"intf": "eth2"},
+                "wan-uuid-4": {"intf": "eth3"},
+            },
+            "monthlyDataUsageOnWans": usage,
+            "dataUsagePlan": data_plan,
+        }
+
+    initial_payload = _wan_payload(
+        usage={
+            "wan-uuid-1": {
+                "totalDownload": 750_000_000_000,
+                "totalUpload": 250_000_000_000,
+            },
+            "wan-uuid-2": {
+                "totalDownload": 1_500_000_000_000,
+                "totalUpload": 750_000_000_000,
+            },
+            "wan-uuid-3": {
+                "totalDownload": "4096",
+                "totalUpload": True,
+            },
+        },
+        data_plan={
+            "total": 999_999_999,
+            "date": 15,
+            "wanConfs": {
+                "wan-uuid-1": {
+                    "enable": True,
+                    "total": 1_000_000_000_000,
+                    "date": 1,
+                },
+                "wan-uuid-2": {
+                    "enable": True,
+                    "total": 2_000_000_000_000,
+                    "date": "12",
+                },
+                "wan-uuid-3": {
+                    "enable": False,
+                    "total": 500_000_000_000,
+                    "date": 5,
+                },
+                "wan-uuid-4": {
+                    "enable": True,
+                    "total": 0,
+                    "date": 1,
+                },
+            },
+        },
+    )
+
+    # Refresh 1: wan-uuid-1 exceeds 100% cap, wan-uuid-2 loses usage & plan disabled,
+    # wan-uuid-3 loses usage entry completely, garbage reset_day / bool-as-int.
+    refreshed_payload = _wan_payload(
+        usage={
+            "wan-uuid-1": {
+                "totalDownload": 900_000_000_000,
+                "totalUpload": 334_567_890_123,
+            },
+            "wan-uuid-3": {
+                "totalDownload": True,
+                "totalUpload": "not-a-number",
+            },
+        },
+        data_plan={
+            "wanConfs": {
+                "wan-uuid-1": {
+                    "enable": True,
+                    "total": 1_000_000_000_000,
+                    "date": True,
+                },
+                "wan-uuid-2": {
+                    "enable": False,
+                    "total": 2_000_000_000_000,
+                    "date": 12,
+                },
+            }
+        },
+    )
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(side_effect=[initial_payload, refreshed_payload]),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+
+        # D1 usage sensors for wan-uuid-1
+        dl_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_usage_download_sensor"
+        )
+        assert dl_1.name == "Firewalla ISP Primary downloaded this month"
+        assert dl_1.state == "750000000000"
+        assert dl_1.attributes["device_class"] == "data_size"
+        assert dl_1.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+        assert dl_1.attributes["state_class"] == "total_increasing"
+        assert registry.async_get(dl_1.entity_id).entity_category is None  # type: ignore[union-attr]
+
+        ul_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_usage_upload_sensor"
+        )
+        assert ul_1.name == "Firewalla ISP Primary uploaded this month"
+        assert ul_1.state == "250000000000"
+        assert ul_1.attributes["device_class"] == "data_size"
+        assert ul_1.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+        assert ul_1.attributes["state_class"] == "total_increasing"
+
+        tot_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_usage_total_sensor"
+        )
+        assert tot_1.name == "Firewalla ISP Primary data used this month"
+        assert tot_1.state == "1000000000000"
+        assert tot_1.attributes["device_class"] == "data_size"
+        assert tot_1.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+        assert tot_1.attributes["state_class"] == "total_increasing"
+
+        # D1 partial/bool-as-int handling on wan-uuid-3: string "4096" works,
+        # bool True -> None.
+        dl_3 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-3_usage_download_sensor"
+        )
+        ul_3 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-3_usage_upload_sensor"
+        )
+        tot_3 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-3_usage_total_sensor"
+        )
+        assert dl_3.state == "4096"
+        assert ul_3.state == STATE_UNKNOWN
+        assert tot_3.state == "4096"
+
+        # D2 data plan sensors for enabled plans with positive total
+        plan_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_data_plan_sensor"
+        )
+        assert plan_1.name == "Firewalla ISP Primary data plan"
+        assert plan_1.state == "1000000000000"
+        assert plan_1.attributes["device_class"] == "data_size"
+        assert plan_1.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+        assert plan_1.attributes[ATTR_WAN_DATA_PLAN_RESET_DAY] == 1
+        assert (
+            registry.async_get(plan_1.entity_id).entity_category  # type: ignore[union-attr]
+            == EntityCategory.DIAGNOSTIC
+        )
+
+        used_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_data_plan_used_sensor"
+        )
+        assert used_1.name == "Firewalla ISP Primary data plan used"
+        assert float(used_1.state) == pytest.approx(100.0)
+        assert used_1.attributes["unit_of_measurement"] == PERCENTAGE
+        assert used_1.attributes["state_class"] == "measurement"
+        assert registry.async_get(used_1.entity_id).entity_category is None  # type: ignore[union-attr]
+
+        plan_2 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-2_data_plan_sensor"
+        )
+        used_2 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-2_data_plan_used_sensor"
+        )
+        assert plan_2.state == "2000000000000"
+        assert plan_2.attributes[ATTR_WAN_DATA_PLAN_RESET_DAY] == 12
+        # 2.25 TB / 2.0 TB = 112.5% (> 100%)
+        assert float(used_2.state) == pytest.approx(112.5)
+
+        # Disabled / zero-total plans create no entities
+        for skipped_uuid in ("wan-uuid-3", "wan-uuid-4"):
+            assert (
+                registry.async_get_entity_id(
+                    "sensor",
+                    DOMAIN,
+                    f"{entry.entry_id}_wan_{skipped_uuid}_data_plan_sensor",
+                )
+                is None
+            )
+            assert (
+                registry.async_get_entity_id(
+                    "sensor",
+                    DOMAIN,
+                    f"{entry.entry_id}_wan_{skipped_uuid}_data_plan_used_sensor",
+                )
+                is None
+            )
+
+        # Refresh: >100% rounding, missing usage -> unknown, disabled plan -> unknown.
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        assert hass.states.get(used_1.entity_id).state == "123.5"  # type: ignore[union-attr]
+        assert (
+            hass.states.get(plan_1.entity_id).attributes[ATTR_WAN_DATA_PLAN_RESET_DAY]  # type: ignore[union-attr]
+            is None
+        )
+        assert hass.states.get(plan_2.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+        assert hass.states.get(used_2.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+        assert hass.states.get(dl_3.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+        assert hass.states.get(tot_3.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+
+        dl_2 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-2_usage_download_sensor"
+        )
+        assert dl_2.state == STATE_UNKNOWN
+
+        # Reconcilers must keep every new WAN usage and data-plan sensor
+        im = entry.runtime_data.integration_manager
+        await im.async_reconcile_ap_entities(())
+        await im.async_reconcile_speed_test_sensor_entities(())
+        await im.async_reconcile_ssid_entities(())
+        await im.async_reconcile_network_entities(())
+
+        for kept_id in (
+            dl_1.entity_id,
+            ul_1.entity_id,
+            tot_1.entity_id,
+            dl_2.entity_id,
+            dl_3.entity_id,
+            plan_1.entity_id,
+            used_1.entity_id,
+            plan_2.entity_id,
+            used_2.entity_id,
+        ):
+            assert registry.async_get(kept_id) is not None
+
+
+async def test_wan_data_plan_top_level_ignored_and_garbage_shapes(
+    hass: HomeAssistant,
+) -> None:
+    """Test D2 ignores top-level dataUsagePlan fields and garbage wanConfs."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-plan-garbage",
+        title="Firewalla (192.0.2.2)",
+        data={
+            CONF_LICENSE: "license-plan-garbage",
+            CONF_HOST: "192.0.2.2",
+            CONF_GID: "gid-garbage",
+            CONF_EID: "eid-garbage",
+            CONF_AID: "aid-garbage",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "dataUsagePlan": {
+            "enable": True,
+            "total": 1_000_000_000_000,
+            "date": 1,
+            "wanConfs": {
+                "wan-bool-total": {"enable": True, "total": True, "date": 1},
+                "wan-neg-total": {"enable": True, "total": -100, "date": 1},
+                "wan-bad-conf": "not-a-dict",
+            },
+        },
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    assert not any(
+        "_data_plan" in e.unique_id
+        for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    )

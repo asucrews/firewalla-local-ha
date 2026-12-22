@@ -61,6 +61,7 @@ from .const import (
     ATTR_SPEED_TEST_VENDOR,
     ATTR_SPEED_TEST_WAN_NAME,
     ATTR_SPEED_TEST_WAN_UUID,
+    ATTR_WAN_DATA_PLAN_RESET_DAY,
     ATTR_WATCHED_USER_APP_USAGE_BY_APP,
     ATTR_WATCHED_USER_ASSOCIATED_HOST_COUNT,
     ATTR_WATCHED_USER_ASSOCIATED_HOST_GROUP,
@@ -98,11 +99,16 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_LINK_DROPS,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_SPEED,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME,
+    TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN,
+    TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN_USED,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_PACKET_LOSS,
     TRANS_KEY_ENTITY_SENSOR_WAN_SPEED_TEST_DOWNLOAD,
     TRANS_KEY_ENTITY_SENSOR_WAN_SPEED_TEST_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_WAN_SPEED_TEST_UPLOAD,
+    TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_DOWNLOAD,
+    TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_TOTAL,
+    TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_UPLOAD,
     TRANS_KEY_ENTITY_SENSOR_WATCHED_USER_TODAY_USAGE,
     TRANS_KEY_PURPOSE_ALARM_ACTIVITY,
     TRANS_KEY_PURPOSE_AP_ACTIVE_CONNECTIONS,
@@ -131,6 +137,9 @@ from .const import (
     TRANS_KEY_PURPOSE_SYSTEM_PORT_LINK_DROPS,
     TRANS_KEY_PURPOSE_SYSTEM_PORT_SPEED,
     TRANS_KEY_PURPOSE_SYSTEM_UPTIME,
+    TRANS_KEY_PURPOSE_WAN_DATA_PLAN,
+    TRANS_KEY_PURPOSE_WAN_DATA_PLAN_USED,
+    TRANS_KEY_PURPOSE_WAN_USAGE,
     TRANS_KEY_PURPOSE_WATCHED_USER_USAGE,
     TRANS_PLACEHOLDER_BAND,
     TRANS_PLACEHOLDER_MOUNT,
@@ -150,6 +159,8 @@ from .models import (
     FirewallaInternetQualitySample,
     FirewallaSpeedTestResult,
     FirewallaSystemPortState,
+    FirewallaWanDataPlan,
+    FirewallaWanUsageSummary,
     FirewallaWatchedUser,
 )
 from .utils.values import iso_instant
@@ -186,6 +197,27 @@ async def async_setup_entry(
                 FirewallaWanSpeedTestLatencySensor(entry, wan.uuid),
                 FirewallaWanInternetQualityLatencySensor(entry, wan.uuid),
                 FirewallaWanInternetQualityPacketLossSensor(entry, wan.uuid),
+            )
+        )
+
+    wan_usage_entities: list[SensorEntity] = []
+    for (
+        usage_summary
+    ) in entry.runtime_data.integration_manager.get_current_wan_usage_summaries():
+        wan_usage_entities.extend(
+            (
+                FirewallaWanUsageDownloadSensor(entry, usage_summary.wan_uuid),
+                FirewallaWanUsageUploadSensor(entry, usage_summary.wan_uuid),
+                FirewallaWanUsageTotalSensor(entry, usage_summary.wan_uuid),
+            )
+        )
+
+    wan_data_plan_entities: list[SensorEntity] = []
+    for data_plan in entry.runtime_data.integration_manager.get_wan_data_plans():
+        wan_data_plan_entities.extend(
+            (
+                FirewallaWanDataPlanSensor(entry, data_plan.wan_uuid),
+                FirewallaWanDataPlanUsedSensor(entry, data_plan.wan_uuid),
             )
         )
 
@@ -285,6 +317,8 @@ async def async_setup_entry(
             *system_health_entities,
             *system_port_entities,
             *speed_test_entities,
+            *wan_usage_entities,
+            *wan_data_plan_entities,
             *ap_entities,
             *ssid_entities,
             *[
@@ -936,6 +970,218 @@ class FirewallaWanInternetQualityPacketLossSensor(FirewallaWanInternetQualitySen
         """Return the latest WAN ping packet loss as a percentage."""
         sample = self._internet_quality_sample
         return sample.ping_packet_loss_percent if sample is not None else None
+
+
+class _FirewallaWanMonthlySensor(FirewallaEntity, SensorEntity):
+    """Shared base for WAN-scoped monthly usage and data-plan sensors."""
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        wan_uuid: str,
+        *,
+        object_id_suffix: str,
+        translation_key: str,
+        purpose_key: str,
+    ) -> None:
+        """Initialize one WAN-scoped monthly usage or data-plan sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._wan_uuid = wan_uuid
+        self._purpose_key = purpose_key
+        self._attr_translation_key = translation_key
+        self._update_translation_placeholders()
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"wan_{wan_uuid}_{object_id_suffix}",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def _usage_summary(self) -> FirewallaWanUsageSummary | None:
+        """Return the current-month usage summary for this WAN, if present."""
+        summaries = self.integration_manager.get_current_wan_usage_summaries(
+            wan_uuid=self._wan_uuid
+        )
+        return summaries[0] if summaries else None
+
+    @property
+    def _data_plan(self) -> FirewallaWanDataPlan | None:
+        """Return the enabled data plan for this WAN, if present."""
+        return self.integration_manager.get_wan_data_plan(self._wan_uuid)
+
+    def _resolve_wan_name(self) -> str:
+        """Return the current user-facing WAN label for this sensor."""
+        for wan in self.integration_manager.get_available_wans():
+            if wan.uuid == self._wan_uuid:
+                return wan.name
+        return self._wan_uuid
+
+    def _update_translation_placeholders(self) -> None:
+        """Refresh WAN placeholders from the latest runtime inventory."""
+        self._attr_translation_placeholders = {
+            TRANS_PLACEHOLDER_WAN_NAME: self._resolve_wan_name()
+        }
+        self.__dict__.pop("name", None)
+
+    def _handle_coordinator_update(self) -> None:
+        """Refresh dynamic placeholders before writing updated state."""
+        self._update_translation_placeholders()
+        super()._handle_coordinator_update()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(self._purpose_key)
+
+
+class _FirewallaWanUsageSensor(_FirewallaWanMonthlySensor):
+    """Shared base for WAN-scoped monthly data-usage counters."""
+
+    _attr_device_class = SensorDeviceClass.DATA_SIZE
+    _attr_native_unit_of_measurement = UnitOfInformation.BYTES
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        wan_uuid: str,
+        *,
+        metric: str,
+        translation_key: str,
+    ) -> None:
+        """Initialize one WAN monthly data-usage sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            object_id_suffix=f"usage_{metric}",
+            translation_key=translation_key,
+            purpose_key=TRANS_KEY_PURPOSE_WAN_USAGE,
+        )
+
+
+class FirewallaWanUsageDownloadSensor(_FirewallaWanUsageSensor):
+    """Expose current-month downloaded bytes for one WAN interface."""
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN monthly download usage sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            metric="download",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_DOWNLOAD,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return current-month downloaded bytes for this WAN."""
+        summary = self._usage_summary
+        return summary.download_bytes if summary is not None else None
+
+
+class FirewallaWanUsageUploadSensor(_FirewallaWanUsageSensor):
+    """Expose current-month uploaded bytes for one WAN interface."""
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN monthly upload usage sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            metric="upload",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_UPLOAD,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return current-month uploaded bytes for this WAN."""
+        summary = self._usage_summary
+        return summary.upload_bytes if summary is not None else None
+
+
+class FirewallaWanUsageTotalSensor(_FirewallaWanUsageSensor):
+    """Expose combined current-month data used (download + upload) for one WAN."""
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN monthly total usage sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            metric="total",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_TOTAL,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return combined current-month downloaded + uploaded bytes for this WAN."""
+        summary = self._usage_summary
+        if summary is None or (
+            summary.download_bytes is None and summary.upload_bytes is None
+        ):
+            return None
+        return (summary.download_bytes or 0) + (summary.upload_bytes or 0)
+
+
+class FirewallaWanDataPlanSensor(_FirewallaWanMonthlySensor):
+    """Expose configured monthly data-plan cap in bytes for one WAN."""
+
+    _attr_device_class = SensorDeviceClass.DATA_SIZE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = UnitOfInformation.BYTES
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN data-plan limit sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            object_id_suffix="data_plan",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN,
+            purpose_key=TRANS_KEY_PURPOSE_WAN_DATA_PLAN,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the configured monthly data-plan limit in bytes."""
+        plan = self._data_plan
+        return plan.total_bytes if plan is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return metadata attributes including the plan reset day of month."""
+        plan = self._data_plan
+        return {
+            **super().extra_state_attributes,
+            ATTR_WAN_DATA_PLAN_RESET_DAY: plan.reset_day if plan is not None else None,
+        }
+
+
+class FirewallaWanDataPlanUsedSensor(_FirewallaWanMonthlySensor):
+    """Expose percentage of monthly data plan used for one WAN."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN data-plan percentage used sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            object_id_suffix="data_plan_used",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN_USED,
+            purpose_key=TRANS_KEY_PURPOSE_WAN_DATA_PLAN_USED,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return percentage of monthly data plan used (1 decimal, may exceed 100)."""
+        plan = self._data_plan
+        summary = self._usage_summary
+        if (
+            plan is None
+            or plan.total_bytes <= 0
+            or summary is None
+            or (summary.download_bytes is None and summary.upload_bytes is None)
+        ):
+            return None
+        used_bytes = (summary.download_bytes or 0) + (summary.upload_bytes or 0)
+        return round((used_bytes / plan.total_bytes) * 100, 1)
 
 
 class FirewallaWatchedUserTodayUsageSensor(FirewallaEntity, SensorEntity):

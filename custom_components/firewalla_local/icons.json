@@ -27,6 +27,21 @@
       "wan_internet_quality_packet_loss": {
         "default": "mdi:signal-off"
       },
+      "wan_usage_download": {
+        "default": "mdi:download"
+      },
+      "wan_usage_upload": {
+        "default": "mdi:upload"
+      },
+      "wan_usage_total": {
+        "default": "mdi:swap-vertical"
+      },
+      "wan_data_plan": {
+        "default": "mdi:database-outline"
+      },
+      "wan_data_plan_used": {
+        "default": "mdi:gauge"
+      },
       "system_status": {
         "default": "mdi:router-network"
       },

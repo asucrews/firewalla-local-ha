@@ -67,6 +67,7 @@ from ..models import (
     FirewallaUsageHistorySlot,
     FirewallaUsageHistoryTarget,
     FirewallaUsageHistoryView,
+    FirewallaWanDataPlan,
     FirewallaWanDataUsage,
     FirewallaWanDataUsagePeriod,
     FirewallaWanDataUsageReport,
@@ -117,6 +118,7 @@ _RAW_HOST_MONITOR_KEY: Final = "monitor"
 _RAW_HOST_ACL_KEY: Final = "acl"
 _RAW_HOST_ACL_TIMER_KEY: Final = "aclTimer"
 _RAW_MONTHLY_WAN_USAGE_KEY: Final = "monthlyDataUsageOnWans"
+_RAW_DATA_USAGE_PLAN_KEY: Final = "dataUsagePlan"
 _RAW_WAN_INTERFACE_NAME_KEY: Final = "wan_intf_name"
 _RAW_WAN_INTERFACE_UUID_KEY: Final = "wan_intf_uuid"
 _WEEK_START_MONDAY: Final = 0
@@ -586,6 +588,65 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             _RAW_MONTHLY_WAN_USAGE_KEY
         )
         return self._build_current_wan_usage_summaries(raw_usage, wan_uuid=wan_uuid)
+
+    def get_wan_data_plans(
+        self,
+        *,
+        wan_uuid: str | None = None,
+    ) -> tuple[FirewallaWanDataPlan, ...]:
+        """Return enabled per-WAN monthly data plans from the coordinator payload."""
+        raw_plan = (self.coordinator.last_init_payload or {}).get(
+            _RAW_DATA_USAGE_PLAN_KEY
+        )
+        if not isinstance(raw_plan, Mapping):
+            return ()
+
+        raw_wan_confs = raw_plan.get("wanConfs")
+        if not isinstance(raw_wan_confs, Mapping):
+            return ()
+
+        wan_name_by_uuid = {wan.uuid: wan.name for wan in self.get_available_wans()}
+        plans: list[FirewallaWanDataPlan] = []
+        for raw_wan_uuid, raw_conf in raw_wan_confs.items():
+            if not isinstance(raw_wan_uuid, str) or not raw_wan_uuid:
+                continue
+            if wan_uuid is not None and raw_wan_uuid != wan_uuid:
+                continue
+            if not isinstance(raw_conf, Mapping):
+                continue
+            if normalized_bool(raw_conf.get("enable")) is not True:
+                continue
+
+            total_bytes = normalized_int(raw_conf.get("total"))
+            if total_bytes is None or total_bytes <= 0:
+                continue
+
+            raw_reset_day = normalized_int(raw_conf.get("date"))
+            reset_day = (
+                raw_reset_day
+                if raw_reset_day is not None and 1 <= raw_reset_day <= 31
+                else None
+            )
+            plans.append(
+                FirewallaWanDataPlan(
+                    wan_uuid=raw_wan_uuid,
+                    wan_name=wan_name_by_uuid.get(raw_wan_uuid, raw_wan_uuid),
+                    total_bytes=total_bytes,
+                    reset_day=reset_day,
+                )
+            )
+
+        return tuple(
+            sorted(
+                plans,
+                key=lambda plan: (plan.wan_name.casefold(), plan.wan_uuid),
+            )
+        )
+
+    def get_wan_data_plan(self, wan_uuid: str) -> FirewallaWanDataPlan | None:
+        """Return the enabled monthly data plan for one WAN UUID, if any."""
+        plans = self.get_wan_data_plans(wan_uuid=wan_uuid)
+        return plans[0] if plans else None
 
     async def async_get_wan_usage_reports(
         self,

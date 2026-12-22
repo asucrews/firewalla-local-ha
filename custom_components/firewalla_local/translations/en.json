@@ -1259,6 +1259,79 @@
           }
         }
       },
+      "wan_usage_download": {
+        "name": "{wan_name} downloaded this month",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_usage": "Shows current-month WAN data usage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "wan_usage_upload": {
+        "name": "{wan_name} uploaded this month",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_usage": "Shows current-month WAN data usage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "wan_usage_total": {
+        "name": "{wan_name} data used this month",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_usage": "Shows current-month WAN data usage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "wan_data_plan": {
+        "name": "{wan_name} data plan",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_data_plan": "Shows the configured monthly data plan limit for this WAN"
+            }
+          },
+          "reset_day": {
+            "name": "Reset day"
+          }
+        }
+      },
+      "wan_data_plan_used": {
+        "name": "{wan_name} data plan used",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_data_plan_used": "Shows the percentage of the monthly data plan used on this WAN"
+            }
+          }
+        }
+      },
       "watched_user_today_usage": {
         "name": "{user_name} Usage",
         "state_attributes": {
