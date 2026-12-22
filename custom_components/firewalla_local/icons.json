@@ -84,6 +84,24 @@
       "ap_uplink_speed": {
         "default": "mdi:ethernet"
       },
+      "ap_port_speed": {
+        "default": "mdi:ethernet"
+      },
+      "ap_port_tx_bytes": {
+        "default": "mdi:swap-vertical"
+      },
+      "ap_port_rx_bytes": {
+        "default": "mdi:swap-vertical"
+      },
+      "ap_active_connections": {
+        "default": "mdi:lan-connect"
+      },
+      "ap_load_average": {
+        "default": "mdi:gauge"
+      },
+      "ap_free_storage": {
+        "default": "mdi:harddisk"
+      },
       "ssid_clients": {
         "default": "mdi:account-multiple"
       },

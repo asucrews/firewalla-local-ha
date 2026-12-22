@@ -40,6 +40,7 @@ from .const import (
     ATTR_AP_MODEL,
     ATTR_AP_NAME,
     ATTR_AP_PAUSE_WIFI,
+    ATTR_AP_PORT_LINK_STATE,
     ATTR_AP_TIMEZONE,
     ATTR_AP_TX_POWER,
     ATTR_AP_TX_POWER_2G,
@@ -148,6 +149,7 @@ from .const import (
     MANUFACTURER,
     TRANS_KEY_ENTITY_BINARY_SENSOR_ALARM_ACTIVE,
     TRANS_KEY_ENTITY_BINARY_SENSOR_AP_HEALTH,
+    TRANS_KEY_ENTITY_BINARY_SENSOR_AP_PORT,
     TRANS_KEY_ENTITY_BINARY_SENSOR_AP_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_NETWORK,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SSID,
@@ -158,6 +160,7 @@ from .const import (
     TRANS_KEY_ENTITY_BINARY_SENSOR_WATCHED_DEVICE,
     TRANS_KEY_PURPOSE_ALARM_ACTIVITY,
     TRANS_KEY_PURPOSE_AP_HEALTH,
+    TRANS_KEY_PURPOSE_AP_PORT,
     TRANS_KEY_PURPOSE_AP_STATUS,
     TRANS_KEY_PURPOSE_NETWORK,
     TRANS_KEY_PURPOSE_SSID,
@@ -184,6 +187,7 @@ from .helpers.wan_publish import serialize_wan_health, serialize_wan_routing
 from .managers.wireless_manager import (
     FirewallaAccessPoint,
     FirewallaAccessPointLive,
+    FirewallaAccessPointPortLive,
     FirewallaSsidProfile,
     FirewallaStaConnection,
     FirewallaWirelessConnection,
@@ -240,6 +244,13 @@ async def async_setup_entry(
             ap_entities.append(
                 FirewallaAccessPointHealthBinarySensor(entry, ap.asset_id)
             )
+            if (
+                live := wireless_manager.get_access_point_live(ap.asset_id)
+            ) is not None:
+                ap_entities.extend(
+                    FirewallaAccessPointPortBinarySensor(entry, ap.asset_id, port_name)
+                    for port_name in live.ports
+                )
 
     system_port_entities = [
         FirewallaSystemPortBinarySensor(entry, port_name)
@@ -751,6 +762,51 @@ class FirewallaAccessPointHealthBinarySensor(_FirewallaAccessPointBinarySensor):
     def extra_state_attributes(self) -> dict[str, object]:
         """Return bounded metadata attributes."""
         return self.build_state_attributes(TRANS_KEY_PURPOSE_AP_HEALTH)
+
+
+class FirewallaAccessPointPortBinarySensor(_FirewallaAccessPointBinarySensor):
+    """Expose physical link connectivity for one AP7 Ethernet port."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_translation_key = TRANS_KEY_ENTITY_BINARY_SENSOR_AP_PORT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str, port: str) -> None:
+        """Initialize one AP Ethernet port binary sensor."""
+        super().__init__(entry, asset_id)
+        self._port = port
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_PORT: port}
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"ap_{asset_id}_port_{port}",
+            suffix=ENTITY_SUFFIX_BINARY_SENSOR,
+        )
+
+    @property
+    def _port_live(self) -> FirewallaAccessPointPortLive | None:
+        """Return the current live port view for this AP port."""
+        live = self._ap_live
+        return live.ports.get(self._port) if live is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Return whether the AP, live data, and port are present."""
+        return super().available and self._port_live is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether this Ethernet port reports connected."""
+        port_live = self._port_live
+        return port_live.connected if port_live is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes including link_state."""
+        port_live = self._port_live
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_AP_PORT),
+            ATTR_AP_PORT_LINK_STATE: (
+                port_live.link_state if port_live is not None else None
+            ),
+        }
 
 
 class FirewallaNetworkBinarySensor(FirewallaEntity, BinarySensorEntity):

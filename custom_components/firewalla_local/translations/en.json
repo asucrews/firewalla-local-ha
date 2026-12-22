@@ -458,6 +458,23 @@
           }
         }
       },
+      "ap_port": {
+        "name": "Port {port}",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_port": "Shows whether this access point Ethernet port is currently connected"
+            }
+          },
+          "link_state": {
+            "name": "Link state"
+          }
+        }
+      },
       "switch_status": {
         "name": "Switch Status",
         "state_attributes": {
@@ -1413,6 +1430,96 @@
             "name": "Purpose",
             "state": {
               "purpose_ap_uplink_speed": "Shows the negotiated uplink port speed for this access point"
+            }
+          }
+        }
+      },
+      "ap_port_speed": {
+        "name": "Port {port} speed",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_port_speed": "Shows the negotiated link speed for this access point Ethernet port"
+            }
+          }
+        }
+      },
+      "ap_port_tx_bytes": {
+        "name": "Port {port} transmitted",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_port_traffic": "Shows cumulative traffic reported on this access point Ethernet port"
+            }
+          }
+        }
+      },
+      "ap_port_rx_bytes": {
+        "name": "Port {port} received",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_port_traffic": "Shows cumulative traffic reported on this access point Ethernet port"
+            }
+          }
+        }
+      },
+      "ap_active_connections": {
+        "name": "Active connections",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_active_connections": "Shows the active connection count reported by this access point"
+            }
+          }
+        }
+      },
+      "ap_load_average": {
+        "name": "Load average",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_load_average": "Shows the CPU load average reported by this access point"
+            }
+          },
+          "load_5m": {
+            "name": "Load average (5m)"
+          },
+          "load_15m": {
+            "name": "Load average (15m)"
+          }
+        }
+      },
+      "ap_free_storage": {
+        "name": "Free storage",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_free_storage": "Shows the free overlayfs storage percentage reported by this access point"
             }
           }
         }

@@ -72,6 +72,10 @@ _RAW_CHASSIS_ID_KEY: Final = "chassis_id"
 _RAW_ETHS_KEY: Final = "eths"
 _RAW_CONNECTED_KEY: Final = "connected"
 _RAW_LINK_SPEED_KEY: Final = "linkSpeed"
+_RAW_LINK_STATE_KEY: Final = "linkState"
+_RAW_ECM_CONN_COUNT_KEY: Final = "ecmConnCount"
+_RAW_LOAD_AVG_KEY: Final = "loadAvg"
+_RAW_FREE_OVERLAYFS_KEY: Final = "freeOverlayfs"
 _RAW_LATENCY_TO_CONTROLLER_KEY: Final = "latencyToController"
 _RAW_UPSTREAM_RSSIS_KEY: Final = "upstreamRSSIs"
 _RAW_UPSTREAM_RX_RATES_KEY: Final = "upstreamRxRates"
@@ -339,6 +343,18 @@ class FirewallaAccessPoint:
 
 
 @dataclass(slots=True, frozen=True)
+class FirewallaAccessPointPortLive:
+    """Normalized live Ethernet port view for one AP7 access point."""
+
+    port: str
+    connected: bool | None = None
+    link_state: str | None = None
+    link_speed_mbps: int | None = None
+    tx_bytes: int | None = None
+    rx_bytes: int | None = None
+
+
+@dataclass(slots=True, frozen=True)
 class FirewallaAccessPointLive:
     """Normalized live radio, health, and uplink view for one AP7 access point."""
 
@@ -363,6 +379,12 @@ class FirewallaAccessPointLive:
     upstream_rssis: tuple[int | float, ...] | None = None
     upstream_rx_rates: tuple[int | float, ...] | None = None
     upstream_tx_rates: tuple[int | float, ...] | None = None
+    ports: dict[str, FirewallaAccessPointPortLive] = field(default_factory=dict)
+    ecm_conn_count: int | None = None
+    load_1m: float | None = None
+    load_5m: float | None = None
+    load_15m: float | None = None
+    free_storage_percent: float | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -951,6 +973,20 @@ class FirewallaWirelessManager(FirewallaBaseManager):
             latency = _as_float(raw_live.get(_RAW_LATENCY_TO_CONTROLLER_KEY))
             latency_ms = latency if latency is not None and latency >= 0.0 else None
 
+            ecm_conn = _as_int(raw_live.get(_RAW_ECM_CONN_COUNT_KEY))
+            ecm_conn_count = (
+                ecm_conn if ecm_conn is not None and ecm_conn >= 0 else None
+            )
+            load_1m, load_5m, load_15m = self._extract_load_avg(
+                raw_live.get(_RAW_LOAD_AVG_KEY)
+            )
+            free_overlayfs = _as_float(raw_live.get(_RAW_FREE_OVERLAYFS_KEY))
+            free_storage_percent = (
+                round(free_overlayfs * 100, 1)
+                if free_overlayfs is not None and 0.0 <= free_overlayfs <= 1.0
+                else None
+            )
+
             live_by_ap[matched_asset_id] = FirewallaAccessPointLive(
                 asset_id=matched_asset_id,
                 mac=live_mac,
@@ -977,6 +1013,12 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 upstream_tx_rates=_as_number_tuple(
                     raw_live.get(_RAW_UPSTREAM_TX_RATES_KEY)
                 ),
+                ports=self._extract_ports(raw_live),
+                ecm_conn_count=ecm_conn_count,
+                load_1m=load_1m,
+                load_5m=load_5m,
+                load_15m=load_15m,
+                free_storage_percent=free_storage_percent,
             )
             if live_mac:
                 self._ap_lookup.setdefault(live_mac, matched_asset_id)
@@ -1044,6 +1086,56 @@ class FirewallaWirelessManager(FirewallaBaseManager):
             ) is not None:
                 return formatted
         return None
+
+    @staticmethod
+    def _extract_ports(
+        raw_live: Mapping[str, object],
+    ) -> dict[str, FirewallaAccessPointPortLive]:
+        """Extract normalized per-port Ethernet live telemetry from eths."""
+        raw_eths = raw_live.get(_RAW_ETHS_KEY)
+        if not isinstance(raw_eths, dict):
+            return {}
+
+        ports: dict[str, FirewallaAccessPointPortLive] = {}
+        for port_name in sorted(
+            name for name in raw_eths if isinstance(name, str) and name.strip()
+        ):
+            raw_port = raw_eths[port_name]
+            if not isinstance(raw_port, dict):
+                continue
+            speed = _as_int(raw_port.get(_RAW_LINK_SPEED_KEY))
+            tx = _as_int(raw_port.get(_RAW_TX_BYTES_KEY))
+            rx = _as_int(raw_port.get(_RAW_RX_BYTES_KEY))
+            ports[port_name] = FirewallaAccessPointPortLive(
+                port=port_name,
+                connected=_as_bool(raw_port.get(_RAW_CONNECTED_KEY)),
+                link_state=_as_str(raw_port.get(_RAW_LINK_STATE_KEY)),
+                link_speed_mbps=speed if speed is not None and speed > 0 else None,
+                tx_bytes=tx if tx is not None and tx >= 0 else None,
+                rx_bytes=rx if rx is not None and rx >= 0 else None,
+            )
+        return ports
+
+    @staticmethod
+    def _extract_load_avg(
+        value: object,
+    ) -> tuple[float | None, float | None, float | None]:
+        """Parse 1m/5m/15m load averages from the space-separated loadAvg string."""
+        raw = _as_str(value)
+        if raw is None:
+            return None, None, None
+        parts = raw.split()
+
+        def _parse_part(index: int) -> float | None:
+            if index >= len(parts):
+                return None
+            try:
+                parsed = float(parts[index])
+            except ValueError:
+                return None
+            return parsed if isfinite(parsed) and parsed >= 0.0 else None
+
+        return _parse_part(0), _parse_part(1), _parse_part(2)
 
     def _parse_sta_connections(self) -> None:
         """Parse Wi-Fi connections and aggregate counts from hosts[].staInfo."""

@@ -1036,3 +1036,94 @@ def test_ap_uplink_mac_lldp_match_and_no_match_cases() -> None:
     assert live2 is not None and live2.uplink_mac == "02:00:00:00:00:bb"
     assert live3 is not None and live3.uplink_mac is None
     assert live4 is not None and live4.uplink_mac is None
+
+
+def test_ap_ports_and_extras_defensive_parsing() -> None:
+    """Test D6/D7 AP eths ports, ecmConnCount, loadAvg, and freeOverlayfs parsing."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "AP1"},
+                    },
+                    "02:00:00:00:01:02": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "AP2"},
+                    },
+                }
+            }
+        },
+        "assets": {
+            "02:00:00:00:01:01": {
+                "eths": {
+                    "eth1": {
+                        "connected": True,
+                        "linkSpeed": 2500,
+                        "txBytes": 123456,
+                        "rxBytes": 654321,
+                        "linkState": "forwarding",
+                    },
+                    "eth0": {
+                        "connected": False,
+                        "txBytes": 0,
+                        "rxBytes": 0,
+                        "linkState": "disabled",
+                    },
+                },
+                "ecmConnCount": 42,
+                "loadAvg": "2.22 2.19 2.10",
+                "freeOverlayfs": 0.8057,
+            },
+            "02:00:00:00:01:02": {
+                "eths": {
+                    "eth0": {
+                        "connected": "yes",
+                        "linkSpeed": True,
+                        "txBytes": True,
+                        "rxBytes": -5,
+                        "linkState": "",
+                    },
+                },
+                "ecmConnCount": True,
+                "loadAvg": "nan 1.5 -0.2",
+                "freeOverlayfs": True,
+            },
+        },
+    }
+
+    manager.handle_refresh(payload)
+
+    live1 = manager.get_access_point_live("02:00:00:00:01:01")
+    assert live1 is not None
+    assert list(live1.ports) == ["eth0", "eth1"]
+    assert live1.ports["eth0"].connected is False
+    assert live1.ports["eth0"].link_state == "disabled"
+    assert live1.ports["eth0"].link_speed_mbps is None
+    assert live1.ports["eth0"].tx_bytes == 0
+    assert live1.ports["eth0"].rx_bytes == 0
+    assert live1.ports["eth1"].connected is True
+    assert live1.ports["eth1"].link_state == "forwarding"
+    assert live1.ports["eth1"].link_speed_mbps == 2500
+    assert live1.ports["eth1"].tx_bytes == 123456
+    assert live1.ports["eth1"].rx_bytes == 654321
+    assert live1.ecm_conn_count == 42
+    assert live1.load_1m == 2.22
+    assert live1.load_5m == 2.19
+    assert live1.load_15m == 2.10
+    assert live1.free_storage_percent == 80.6
+
+    live2 = manager.get_access_point_live("02:00:00:00:01:02")
+    assert live2 is not None
+    assert live2.ports["eth0"].connected is None
+    assert live2.ports["eth0"].link_state is None
+    assert live2.ports["eth0"].link_speed_mbps is None
+    assert live2.ports["eth0"].tx_bytes is None
+    assert live2.ports["eth0"].rx_bytes is None
+    assert live2.ecm_conn_count is None
+    assert live2.load_1m is None
+    assert live2.load_5m == 1.5
+    assert live2.load_15m is None
+    assert live2.free_storage_percent is None
