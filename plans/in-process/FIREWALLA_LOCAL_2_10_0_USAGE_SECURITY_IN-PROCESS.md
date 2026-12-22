@@ -131,5 +131,15 @@ T6 (coordinator): merge, tag, zip, release.
   noise, the monthly drop as a reset). Follow-ups: missing download/upload counts as 0; no
   usage/plan reconciler (setup-time only); negative bytes pass; optional suggested GB/TB unit.
   V3: confirm plan % basis (ISP 1 likely >100 %).
+- 2026-12-22 CP2 (813fa00..3b0fccf). Pre-review (Sonnet): PASS, 0 blocking. Review (Opus, Codex
+  fallback): APPROVED, 0 blocking; pytest 821 passed. Coordinator checked the dump: the newest
+  `recentBlockStatsAggr` / `dailyInboundBlockStats` bucket starts at local midnight (13.6 h old
+  at payload time), so the value is "today so far", not a rolling 24 h. Planner decision D3f
+  (before release, to avoid an entity-ID rename later): rename to "Blocked destinations today" /
+  "Blocked inbound today", unique IDs `blocked_destinations_today` / `blocked_inbound_today`,
+  translation keys likewise, docs say the count resets at midnight (box time). Other follow-ups:
+  single-host weak-password task lowers hosts_scanned; release_type may repeat
+  firmware_release_type; blocked destinations 0 vs None on garbage destCnt; weak_hosts may list
+  fewer names than the count; by_category double-counts a destination blocked in two categories.
 
 ## Done
