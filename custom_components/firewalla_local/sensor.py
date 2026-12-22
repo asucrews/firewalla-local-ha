@@ -409,7 +409,10 @@ def _mount_object_id_slug(mount: str) -> str:
     """Return a stable unique-ID slug for one filesystem mount point."""
     if mount == "/":
         return "root"
-    return mount.strip("/").replace("/", "_")
+    slug = mount.strip("/").replace("_", "__").replace("/", "_")
+    if slug == "root":
+        return "root__mount"
+    return slug
 
 
 class _FirewallaNewHostsSensor(FirewallaEntity, SensorEntity):
@@ -752,6 +755,7 @@ class FirewallaSystemUptimeSensor(_FirewallaSystemHealthSensor):
             translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME,
             purpose_key=TRANS_KEY_PURPOSE_SYSTEM_UPTIME,
         )
+        self._last_boot_time: datetime | None = None
 
     @property
     def native_value(self) -> datetime | None:
@@ -770,9 +774,16 @@ class FirewallaSystemUptimeSensor(_FirewallaSystemHealthSensor):
             return None
         rounded_epoch = round(boot_epoch / 60) * 60
         try:
-            return datetime.fromtimestamp(rounded_epoch, tz=UTC)
+            candidate = datetime.fromtimestamp(rounded_epoch, tz=UTC)
         except (OverflowError, OSError, ValueError):
             return None
+        if (
+            self._last_boot_time is not None
+            and abs((candidate - self._last_boot_time).total_seconds()) <= 60
+        ):
+            return self._last_boot_time
+        self._last_boot_time = candidate
+        return candidate
 
 
 class FirewallaSystemDiskUsageSensor(_FirewallaSystemHealthSensor):

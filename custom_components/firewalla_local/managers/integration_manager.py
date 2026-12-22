@@ -331,7 +331,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 for key in ("rxError", "txError", "crcError")
                 if (val := normalized_int(raw_state.get(key))) is not None and val >= 0
             ]
-            errors = sum(error_parts) if error_parts else None
+            errors = sum(error_parts) if len(error_parts) == 3 else None
             ports[port_name] = FirewallaSystemPortState(
                 port=port_name,
                 connected=connected,
