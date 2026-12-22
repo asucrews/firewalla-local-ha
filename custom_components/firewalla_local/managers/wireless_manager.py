@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -51,6 +52,7 @@ _RAW_CHILDREN_KEY: Final = "children"
 _RAW_HOSTS_KEY: Final = "hosts"
 _RAW_STA_INFO_KEY: Final = "staInfo"
 _RAW_ASSET_UID_KEY: Final = "assetUID"
+_RAW_BSSID_KEY: Final = "bssid"
 _RAW_MAC_KEY: Final = "mac"
 _RAW_APS_KEY: Final = "aps"
 _RAW_WIFIS_KEY: Final = "wifis"
@@ -63,9 +65,17 @@ _RAW_SYS_UPTIME_KEY: Final = "sysUptime"
 _RAW_VERSION_KEY: Final = "version"
 _RAW_BACKHAUL_STATE_KEY: Final = "backhaulState"
 _RAW_ACTIVE_UPLINK_KEY: Final = "activeUplink"
+_RAW_LLDP_KEY: Final = "lldp"
+_RAW_ENTRIES_KEY: Final = "entries"
+_RAW_PORT_KEY: Final = "port"
+_RAW_CHASSIS_ID_KEY: Final = "chassis_id"
 _RAW_ETHS_KEY: Final = "eths"
 _RAW_CONNECTED_KEY: Final = "connected"
 _RAW_LINK_SPEED_KEY: Final = "linkSpeed"
+_RAW_LINK_STATE_KEY: Final = "linkState"
+_RAW_ECM_CONN_COUNT_KEY: Final = "ecmConnCount"
+_RAW_LOAD_AVG_KEY: Final = "loadAvg"
+_RAW_FREE_OVERLAYFS_KEY: Final = "freeOverlayfs"
 _RAW_LATENCY_TO_CONTROLLER_KEY: Final = "latencyToController"
 _RAW_UPSTREAM_RSSIS_KEY: Final = "upstreamRSSIs"
 _RAW_UPSTREAM_RX_RATES_KEY: Final = "upstreamRxRates"
@@ -100,6 +110,18 @@ _RAW_AUTO_OPTIMIZE_WIFI_KEY: Final = "autoOptimizeWifi"
 _RAW_USE_DFS_CHANNELS_KEY: Final = "useDfsChannels"
 
 _CANONICAL_BAND_ORDER: Final = {"2g": 0, "5g": 1, "6g": 2}
+_MAC_RE: Final = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")
+
+
+def _format_valid_mac(value: object) -> str | None:
+    """Return a formatted lowercase MAC address if valid, else None."""
+    raw = _as_str(value)
+    if raw is None:
+        return None
+    formatted = dr.format_mac(raw)
+    if _MAC_RE.fullmatch(formatted):
+        return formatted
+    return None
 
 
 def _as_str(value: object) -> str | None:
@@ -321,6 +343,18 @@ class FirewallaAccessPoint:
 
 
 @dataclass(slots=True, frozen=True)
+class FirewallaAccessPointPortLive:
+    """Normalized live Ethernet port view for one AP7 access point."""
+
+    port: str
+    connected: bool | None = None
+    link_state: str | None = None
+    link_speed_mbps: int | None = None
+    tx_bytes: int | None = None
+    rx_bytes: int | None = None
+
+
+@dataclass(slots=True, frozen=True)
 class FirewallaAccessPointLive:
     """Normalized live radio, health, and uplink view for one AP7 access point."""
 
@@ -340,10 +374,17 @@ class FirewallaAccessPointLive:
     firmware_version: str | None = None
     backhaul_state: str | None = None
     uplink_speed_mbps: int | None = None
+    uplink_mac: str | None = None
     latency_ms: float | None = None
     upstream_rssis: tuple[int | float, ...] | None = None
     upstream_rx_rates: tuple[int | float, ...] | None = None
     upstream_tx_rates: tuple[int | float, ...] | None = None
+    ports: dict[str, FirewallaAccessPointPortLive] = field(default_factory=dict)
+    ecm_conn_count: int | None = None
+    load_1m: float | None = None
+    load_5m: float | None = None
+    load_15m: float | None = None
+    free_storage_percent: float | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -352,7 +393,9 @@ class FirewallaStaConnection:
 
     mac: str
     ap_asset_id: str | None = None
+    ap_mac: str | None = None
     ap_name: str | None = None
+    bssid: str | None = None
     ssid: str | None = None
     band: str | None = None
     channel: int | None = None
@@ -557,6 +600,23 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         if not normalized_mac:
             return None
         return self._sta_by_mac.get(normalized_mac)
+
+    def get_matched_sta_connection(self, mac: str) -> FirewallaStaConnection | None:
+        """Return the staInfo connection if it resolves to a configured AP."""
+        sta = self.get_sta_connection(mac)
+        if sta is None or sta.ap_asset_id is None:
+            return None
+        if self.is_switch(sta.ap_asset_id):
+            return None
+        return sta
+
+    def get_matched_wifi_sta_connections(self) -> tuple[FirewallaStaConnection, ...]:
+        """Return all staInfo connections that resolve to configured APs."""
+        return tuple(
+            sta
+            for sta in self._sta_connections
+            if sta.ap_asset_id is not None and not self.is_switch(sta.ap_asset_id)
+        )
 
     def get_ap_band_client_count(self, asset_id: str, band: str) -> int | None:
         """Return the staInfo client count for one AP and band."""
@@ -913,6 +973,20 @@ class FirewallaWirelessManager(FirewallaBaseManager):
             latency = _as_float(raw_live.get(_RAW_LATENCY_TO_CONTROLLER_KEY))
             latency_ms = latency if latency is not None and latency >= 0.0 else None
 
+            ecm_conn = _as_int(raw_live.get(_RAW_ECM_CONN_COUNT_KEY))
+            ecm_conn_count = (
+                ecm_conn if ecm_conn is not None and ecm_conn >= 0 else None
+            )
+            load_1m, load_5m, load_15m = self._extract_load_avg(
+                raw_live.get(_RAW_LOAD_AVG_KEY)
+            )
+            free_overlayfs = _as_float(raw_live.get(_RAW_FREE_OVERLAYFS_KEY))
+            free_storage_percent = (
+                round(free_overlayfs * 100, 1)
+                if free_overlayfs is not None and 0.0 <= free_overlayfs <= 1.0
+                else None
+            )
+
             live_by_ap[matched_asset_id] = FirewallaAccessPointLive(
                 asset_id=matched_asset_id,
                 mac=live_mac,
@@ -930,6 +1004,7 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 firmware_version=_as_str(raw_live.get(_RAW_VERSION_KEY)),
                 backhaul_state=_as_str(raw_live.get(_RAW_BACKHAUL_STATE_KEY)),
                 uplink_speed_mbps=self._extract_uplink_speed(raw_live),
+                uplink_mac=self._extract_uplink_mac(raw_live),
                 latency_ms=latency_ms,
                 upstream_rssis=_as_number_tuple(raw_live.get(_RAW_UPSTREAM_RSSIS_KEY)),
                 upstream_rx_rates=_as_number_tuple(
@@ -938,6 +1013,12 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 upstream_tx_rates=_as_number_tuple(
                     raw_live.get(_RAW_UPSTREAM_TX_RATES_KEY)
                 ),
+                ports=self._extract_ports(raw_live),
+                ecm_conn_count=ecm_conn_count,
+                load_1m=load_1m,
+                load_5m=load_5m,
+                load_15m=load_15m,
+                free_storage_percent=free_storage_percent,
             )
             if live_mac:
                 self._ap_lookup.setdefault(live_mac, matched_asset_id)
@@ -978,6 +1059,84 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 return speed
         return None
 
+    @staticmethod
+    def _extract_uplink_mac(raw_live: Mapping[str, object]) -> str | None:
+        """Extract the formatted neighbor MAC matching activeUplink's LLDP port."""
+        active_uplink = _as_str(raw_live.get(_RAW_ACTIVE_UPLINK_KEY))
+        if active_uplink is None:
+            return None
+        base_port = active_uplink.split(".", 1)[0].strip()
+        if not base_port:
+            return None
+
+        raw_lldp = raw_live.get(_RAW_LLDP_KEY)
+        if not isinstance(raw_lldp, dict):
+            return None
+        raw_entries = raw_lldp.get(_RAW_ENTRIES_KEY)
+        if not isinstance(raw_entries, list):
+            return None
+
+        for entry in raw_entries:
+            if not isinstance(entry, dict):
+                continue
+            if _as_str(entry.get(_RAW_PORT_KEY)) != base_port:
+                continue
+            if (
+                formatted := _format_valid_mac(entry.get(_RAW_CHASSIS_ID_KEY))
+            ) is not None:
+                return formatted
+        return None
+
+    @staticmethod
+    def _extract_ports(
+        raw_live: Mapping[str, object],
+    ) -> dict[str, FirewallaAccessPointPortLive]:
+        """Extract normalized per-port Ethernet live telemetry from eths."""
+        raw_eths = raw_live.get(_RAW_ETHS_KEY)
+        if not isinstance(raw_eths, dict):
+            return {}
+
+        ports: dict[str, FirewallaAccessPointPortLive] = {}
+        for port_name in sorted(
+            name for name in raw_eths if isinstance(name, str) and name.strip()
+        ):
+            raw_port = raw_eths[port_name]
+            if not isinstance(raw_port, dict):
+                continue
+            speed = _as_int(raw_port.get(_RAW_LINK_SPEED_KEY))
+            tx = _as_int(raw_port.get(_RAW_TX_BYTES_KEY))
+            rx = _as_int(raw_port.get(_RAW_RX_BYTES_KEY))
+            ports[port_name] = FirewallaAccessPointPortLive(
+                port=port_name,
+                connected=_as_bool(raw_port.get(_RAW_CONNECTED_KEY)),
+                link_state=_as_str(raw_port.get(_RAW_LINK_STATE_KEY)),
+                link_speed_mbps=speed if speed is not None and speed > 0 else None,
+                tx_bytes=tx if tx is not None and tx >= 0 else None,
+                rx_bytes=rx if rx is not None and rx >= 0 else None,
+            )
+        return ports
+
+    @staticmethod
+    def _extract_load_avg(
+        value: object,
+    ) -> tuple[float | None, float | None, float | None]:
+        """Parse 1m/5m/15m load averages from the space-separated loadAvg string."""
+        raw = _as_str(value)
+        if raw is None:
+            return None, None, None
+        parts = raw.split()
+
+        def _parse_part(index: int) -> float | None:
+            if index >= len(parts):
+                return None
+            try:
+                parsed = float(parts[index])
+            except ValueError:
+                return None
+            return parsed if isfinite(parsed) and parsed >= 0.0 else None
+
+        return _parse_part(0), _parse_part(1), _parse_part(2)
+
     def _parse_sta_connections(self) -> None:
         """Parse Wi-Fi connections and aggregate counts from hosts[].staInfo."""
         connections: list[FirewallaStaConnection] = []
@@ -1008,6 +1167,16 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                     _as_str(raw_sta.get(_RAW_ASSET_UID_KEY))
                 )
                 ap = self.get_access_point(ap_asset_id) if ap_asset_id else None
+                ap_mac: str | None = None
+                if ap_asset_id is not None:
+                    ap_mac = _format_valid_mac(ap_asset_id)
+                    if (
+                        ap_mac is None
+                        and (live := self.get_access_point_live(ap_asset_id))
+                        is not None
+                    ):
+                        ap_mac = _format_valid_mac(live.mac)
+                bssid = _format_valid_mac(raw_sta.get(_RAW_BSSID_KEY))
                 ssid = _as_str(raw_sta.get(_RAW_SSID_KEY))
                 band = _as_str(raw_sta.get(_RAW_BAND_KEY))
                 channel = _as_int(raw_sta.get(_RAW_CHANNEL_KEY))
@@ -1023,7 +1192,9 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 conn = FirewallaStaConnection(
                     mac=mac,
                     ap_asset_id=ap_asset_id,
+                    ap_mac=ap_mac,
                     ap_name=ap.name if ap is not None else None,
+                    bssid=bssid,
                     ssid=ssid,
                     band=band,
                     channel=channel,

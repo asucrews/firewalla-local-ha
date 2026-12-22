@@ -4,14 +4,20 @@ from __future__ import annotations
 
 from homeassistant.components.device_tracker import ScannerEntity  # type: ignore[attr-defined]
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    ATTR_DEVICE_TRACKER_ACCESS_POINT,
+    ATTR_DEVICE_TRACKER_AP_MAC,
     ATTR_DEVICE_TRACKER_AWAY_WINDOW_SECONDS,
+    ATTR_DEVICE_TRACKER_BAND,
+    ATTR_DEVICE_TRACKER_BSSID,
+    ATTR_DEVICE_TRACKER_IS_WIRED,
+    ATTR_DEVICE_TRACKER_SSID,
     ATTR_INTEGRATION,
     ATTR_WATCHED_DEVICE_CONNECTION_TYPE,
     ATTR_WATCHED_DEVICE_HOST_GROUP,
@@ -26,29 +32,97 @@ from .const import (
     ATTR_WATCHED_DEVICE_NETWORK_NAME,
     DOMAIN,
     ENTITY_SUFFIX_DEVICE_TRACKER,
+    PLATFORM_DEVICE_TRACKER,
     TRANS_KEY_ENTITY_DEVICE_TRACKER_PRESENCE,
     TRANS_KEY_PURPOSE_DEVICE_TRACKER_PRESENCE,
 )
-from .coordinator import FirewallaConfigEntry, FirewallaDataUpdateCoordinator
+from .coordinator import (
+    FirewallaConfigEntry,
+    FirewallaDataUpdateCoordinator,
+    get_enabled_wifi_client_trackers,
+)
 from .helpers.device_registry import async_get_entry_device
-from .managers import FirewallaHostManager
+from .managers import FirewallaHostManager, FirewallaWirelessManager
 from .models import FirewallaHostRuntime
+from .utils.mac import normalize_mac_address
 from .utils.values import iso_instant
 
 PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
-    _hass: HomeAssistant,
+    hass: HomeAssistant,
     entry: FirewallaConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Firewalla Local device trackers from a config entry."""
-    del _hass
-    async_add_entities(
-        FirewallaDeviceTracker(entry, mac)
-        for mac in entry.runtime_data.host_manager.configured_device_tracker_macs
-    )
+    host_manager = entry.runtime_data.host_manager
+    wireless_manager = entry.runtime_data.wireless_manager
+    wifi_enabled = get_enabled_wifi_client_trackers(entry.options)
+
+    added_formatted_macs: set[str] = set()
+    entities: list[FirewallaDeviceTracker] = []
+
+    for mac in host_manager.configured_device_tracker_macs:
+        formatted = dr.format_mac(mac)
+        if formatted in added_formatted_macs:
+            continue
+        added_formatted_macs.add(formatted)
+        entities.append(FirewallaDeviceTracker(entry, mac))
+
+    def _collect_new_wifi_trackers() -> list[FirewallaDeviceTracker]:
+        new_entities: list[FirewallaDeviceTracker] = []
+        for sta in wireless_manager.get_matched_wifi_sta_connections():
+            formatted = dr.format_mac(sta.mac)
+            if formatted in added_formatted_macs:
+                continue
+            host = host_manager.get_host(sta.mac)
+            tracker_mac = (
+                host.mac
+                if host is not None
+                else (normalize_mac_address(sta.mac) or sta.mac)
+            )
+            added_formatted_macs.add(formatted)
+            new_entities.append(FirewallaDeviceTracker(entry, tracker_mac))
+        return new_entities
+
+    if wifi_enabled:
+        entity_registry = er.async_get(hass)
+        prefix = f"{entry.entry_id}_"
+        suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
+        for entity_entry in er.async_entries_for_config_entry(
+            entity_registry, entry.entry_id
+        ):
+            if (
+                entity_entry.domain != PLATFORM_DEVICE_TRACKER
+                or entity_entry.platform != DOMAIN
+                or not entity_entry.unique_id.endswith(suffix)
+                or not entity_entry.unique_id.startswith(prefix)
+            ):
+                continue
+            raw_mac = entity_entry.unique_id[len(prefix) : -len(suffix)]
+            formatted = dr.format_mac(raw_mac)
+            if not raw_mac or formatted in added_formatted_macs:
+                continue
+            added_formatted_macs.add(formatted)
+            entities.append(FirewallaDeviceTracker(entry, raw_mac))
+
+        entities.extend(_collect_new_wifi_trackers())
+
+    async_add_entities(entities)
+
+    if wifi_enabled:
+
+        @callback
+        def _async_add_new_wifi_trackers() -> None:
+            if new_entities := _collect_new_wifi_trackers():
+                async_add_entities(new_entities)
+
+        entry.async_on_unload(
+            entry.runtime_data.coordinator.async_add_listener(
+                _async_add_new_wifi_trackers
+            )
+        )
 
 
 class FirewallaDeviceTracker(
@@ -66,6 +140,8 @@ class FirewallaDeviceTracker(
         super().__init__(entry.runtime_data.coordinator)
         self._entry = entry
         self._mac = mac
+        self._is_picked = self.host_manager.is_picked_device_tracker(mac)
+        self._attr_entity_registry_visible_default = self._is_picked
         self._attr_mac_address = dr.format_mac(mac)
         self._attr_unique_id = (
             entry.runtime_data.integration_manager.build_entity_unique_id(
@@ -73,11 +149,24 @@ class FirewallaDeviceTracker(
                 suffix=ENTITY_SUFFIX_DEVICE_TRACKER,
             )
         )
+        if not self._is_picked:
+            self._attr_has_entity_name = False
+            host = self._host
+            self._attr_name = (
+                host.host_name
+                if host is not None and host.host_name
+                else self._attr_mac_address
+            )
 
     @property
     def host_manager(self) -> FirewallaHostManager:
         """Return the entry-scoped host manager."""
         return self._entry.runtime_data.host_manager
+
+    @property
+    def wireless_manager(self) -> FirewallaWirelessManager:
+        """Return the entry-scoped wireless manager."""
+        return self._entry.runtime_data.wireless_manager
 
     @property
     def unique_id(self) -> str:
@@ -102,7 +191,13 @@ class FirewallaDeviceTracker(
         return True
 
     def find_device_entry(self) -> dr.DeviceEntry | None:
-        """Return the tracked-client device entry for this tracker."""
+        """Return the device entry for this tracker."""
+        if not self._is_picked:
+            if self._attr_mac_address is None:
+                return None
+            return dr.async_get(self.hass).async_get_device(
+                connections={(dr.CONNECTION_NETWORK_MAC, self._attr_mac_address)}
+            )
         return async_get_entry_device(
             dr.async_get(self.hass),
             self._entry.runtime_data.integration_manager.build_tracked_client_device_identifier(
@@ -112,10 +207,10 @@ class FirewallaDeviceTracker(
         )
 
     async def async_added_to_hass(self) -> None:
-        """Attach the tracker to its client device."""
+        """Attach picked trackers to their tracked-client device."""
         await super().async_added_to_hass()
 
-        if self.registry_entry is None:
+        if not self._is_picked or self.registry_entry is None:
             return
 
         entity_registry = er.async_get(self.hass)
@@ -136,16 +231,23 @@ class FirewallaDeviceTracker(
 
     @property
     def available(self) -> bool:
-        """Return whether the selected device-tracker host is present in runtime."""
-        return super().available and self._host is not None
+        """Return whether this device tracker is available."""
+        if not super().available:
+            return False
+        if self._is_picked:
+            return self._host is not None
+        return True
 
     @property
     def is_connected(self) -> bool:
-        """Return whether the selected host is currently online."""
-        host = self._host
-        return bool(
-            host is not None and self.host_manager.is_device_tracker_home(host) is True
-        )
+        """Return whether the tracked host is currently connected/home."""
+        if self._is_picked:
+            host = self._host
+            return bool(
+                host is not None
+                and self.host_manager.is_device_tracker_home(host) is True
+            )
+        return self.wireless_manager.get_matched_sta_connection(self._mac) is not None
 
     @property
     def ip_address(self) -> str | None:
@@ -168,7 +270,7 @@ class FirewallaDeviceTracker(
     def extra_state_attributes(self) -> dict[str, object]:
         """Return bounded device-tracker metadata attributes."""
         host = self._host
-        return {
+        attributes: dict[str, object] = {
             **self._build_state_attributes(TRANS_KEY_PURPOSE_DEVICE_TRACKER_PRESENCE),
             ATTR_WATCHED_DEVICE_IP_ADDRESS: (
                 host.ip_address if host is not None else None
@@ -210,3 +312,13 @@ class FirewallaDeviceTracker(
                 self.host_manager.device_tracker_away_window_seconds
             ),
         }
+        if (
+            sta := self.wireless_manager.get_matched_sta_connection(self._mac)
+        ) is not None:
+            attributes[ATTR_DEVICE_TRACKER_AP_MAC] = sta.ap_mac
+            attributes[ATTR_DEVICE_TRACKER_BSSID] = sta.bssid
+            attributes[ATTR_DEVICE_TRACKER_ACCESS_POINT] = sta.ap_name
+            attributes[ATTR_DEVICE_TRACKER_SSID] = sta.ssid
+            attributes[ATTR_DEVICE_TRACKER_BAND] = sta.band
+            attributes[ATTR_DEVICE_TRACKER_IS_WIRED] = False
+        return attributes

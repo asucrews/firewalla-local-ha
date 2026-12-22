@@ -13,7 +13,10 @@ from typing import TYPE_CHECKING, Final
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_registry import RegistryEntryDisabler
+from homeassistant.helpers.entity_registry import (
+    RegistryEntryDisabler,
+    RegistryEntryHider,
+)
 
 from ..api.exceptions import FirewallaApiError
 from ..const import (
@@ -23,6 +26,7 @@ from ..const import (
     ENTITY_SUFFIX_DEVICE_TRACKER,
     ENTITY_SUFFIX_SENSOR,
     ENTITY_SUFFIX_SWITCH,
+    LOGGER,
     MANUFACTURER,
     PLATFORM_BINARY_SENSOR,
     PLATFORM_DEVICE_TRACKER,
@@ -54,6 +58,7 @@ from ..models import (
     FirewallaSpeedTestRecord,
     FirewallaSpeedTestResult,
     FirewallaSystemInfo,
+    FirewallaSystemPortState,
     FirewallaSystemStatus,
     FirewallaUsageHistoryDeviceUsage,
     FirewallaUsageHistoryEntry,
@@ -203,6 +208,17 @@ def _interface_port_number(interface_name: str | None) -> int:
 
 
 _MAX_INTERFACE_PORT: Final = 1 << 30
+_MAC_RE: Final = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")
+
+
+def _valid_formatted_mac(value: str | None) -> str | None:
+    """Return a formatted lowercase MAC address if valid, else None."""
+    if not value:
+        return None
+    formatted = dr.format_mac(value.strip())
+    if _MAC_RE.fullmatch(formatted):
+        return formatted
+    return None
 
 
 class FirewallaIntegrationManager(FirewallaBaseManager):
@@ -260,6 +276,48 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 self.coordinator.data.appliance_runtime
             )
         return self._system_status
+
+    def get_system_ports(self) -> dict[str, FirewallaSystemPortState]:
+        """Return normalized physical Ethernet port states sorted by port name."""
+        raw_nic_states = (self.coordinator.last_init_payload or {}).get("nicStates")
+        if not isinstance(raw_nic_states, dict):
+            return {}
+
+        ports: dict[str, FirewallaSystemPortState] = {}
+        for port_name in sorted(
+            name for name in raw_nic_states if isinstance(name, str) and name
+        ):
+            raw_state = raw_nic_states[port_name]
+            if not isinstance(raw_state, dict):
+                continue
+            carrier = raw_state.get("carrier")
+            connected = isinstance(carrier, str) and carrier.strip() == "1"
+            parsed_speed = normalized_int(raw_state.get("speed"))
+            speed_mbps = (
+                parsed_speed if parsed_speed is not None and parsed_speed > 0 else None
+            )
+            raw_address = raw_state.get("address")
+            mac = raw_address if isinstance(raw_address, str) else None
+            parsed_drops = normalized_int(raw_state.get("linkDown"))
+            link_drops = (
+                parsed_drops if parsed_drops is not None and parsed_drops >= 0 else None
+            )
+            error_parts = [
+                val
+                for key in ("rxError", "txError", "crcError")
+                if (val := normalized_int(raw_state.get(key))) is not None and val >= 0
+            ]
+            errors = sum(error_parts) if error_parts else None
+            ports[port_name] = FirewallaSystemPortState(
+                port=port_name,
+                connected=connected,
+                speed_mbps=speed_mbps,
+                duplex=normalized_string(raw_state.get("duplex")),
+                mac=mac,
+                link_drops=link_drops,
+                errors=errors,
+            )
+        return ports
 
     @property
     def latest_speed_test(self) -> FirewallaSpeedTestResult | None:
@@ -921,6 +979,14 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
     ) -> FirewallaSystemStatus:
         """Shape the appliance status view from protocol-facing input."""
         wan_ip, wan_ips = self._build_wan_ips()
+        fan_speed_rpm = appliance_runtime.fan_speed_rpm
+        if fan_speed_rpm is None:
+            raw_fan_speed = (self.coordinator.last_init_payload or {}).get("fanSpeed")
+            parsed_fan_speed = normalized_int(raw_fan_speed)
+            if parsed_fan_speed is not None and parsed_fan_speed >= 0:
+                fan_speed_rpm = parsed_fan_speed
+        elif fan_speed_rpm < 0:
+            fan_speed_rpm = None
         return FirewallaSystemStatus(
             booting_complete=appliance_runtime.booting_complete,
             box_image_codename=appliance_runtime.dist_codename,
@@ -936,6 +1002,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             memory_usage_percent=self._build_memory_usage_percent(appliance_runtime),
             memory_free_mb=self._build_memory_free_mb(appliance_runtime),
             uptime_seconds=appliance_runtime.uptime_seconds,
+            fan_speed_rpm=fan_speed_rpm,
             disk_usage_percent_by_mount=self._build_disk_usage_percent_by_mount(
                 appliance_runtime.disk_usages
             ),
@@ -2570,6 +2637,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                     via_device_id=router_device.id,
                 )
 
+        entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
+        tracked_client_prefix = f"{entry_key}_tracked_client_"
         for device in dr.async_entries_for_config_entry(
             device_registry, self.entry.entry_id
         ):
@@ -2579,11 +2648,11 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 identifier in expected_identifiers for identifier in device.identifiers
             ):
                 continue
-            if any(
+            # Only prune tracked-client devices owned by this entry; leave APs
+            # and any foreign devices linked via ScannerEntity untouched.
+            if not any(
                 identifier[0] == DOMAIN
-                and identifier[1].startswith(
-                    f"{self.entry.unique_id or self.entry.data[CONF_LICENSE]}_ap_"
-                )
+                and identifier[1].startswith(tracked_client_prefix)
                 for identifier in device.identifiers
             ):
                 continue
@@ -2619,6 +2688,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             self.build_ap_device_identifier(ap.asset_id) for ap in access_points
         }
 
+        wireless_manager = getattr(self.coordinator, "wireless_manager", None)
+
         for ap in access_points:
             device_name = self._build_ap_device_name(ap)
             device = device_registry.async_get_or_create(
@@ -2634,7 +2705,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             )
 
             if device.name_by_user is None and device.name != device_name:
-                device_registry.async_update_device(
+                updated_device = device_registry.async_update_device(
                     device.id,
                     name=device_name,
                     manufacturer=MANUFACTURER,
@@ -2642,12 +2713,44 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                     serial_number=dr.format_mac(ap.asset_id),
                     via_device_id=router_device.id,
                 )
+                if updated_device is not None:
+                    device = updated_device
+
+            asset_mac = _valid_formatted_mac(ap.asset_id)
+            if (
+                asset_mac is None
+                and wireless_manager is not None
+                and (live := wireless_manager.get_access_point_live(ap.asset_id))
+                is not None
+            ):
+                asset_mac = _valid_formatted_mac(live.mac)
+
+            if asset_mac is not None:
+                connection = (dr.CONNECTION_NETWORK_MAC, asset_mac)
+                if connection not in device.connections:
+                    existing = device_registry.async_get_device(
+                        connections={connection}
+                    )
+                    if existing is not None and existing.id != device.id:
+                        LOGGER.debug(
+                            "Skipping MAC connection for Firewalla asset %s; "
+                            "already owned by device %s",
+                            ap.asset_id,
+                            existing.id,
+                        )
+                    else:
+                        device_registry.async_update_device(
+                            device.id,
+                            merge_connections={connection},
+                        )
 
         # Prune devices not owned by this reconciler. Each device family
         # (tracked-client, AP) must explicitly skip the others to avoid
         # cross-family removal. If a new device family is added, both
         # prune loops (here and in async_reconcile_tracked_client_devices)
         # must be updated to skip it.
+        entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
+        ap_prefix = f"{entry_key}_ap_"
         for device in dr.async_entries_for_config_entry(
             device_registry, self.entry.entry_id
         ):
@@ -2657,11 +2760,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 identifier in expected_identifiers for identifier in device.identifiers
             ):
                 continue
-            entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
-            tracked_client_prefix = f"{entry_key}_tracked_client_"
-            if any(
-                identifier[0] == DOMAIN
-                and identifier[1].startswith(tracked_client_prefix)
+            if not any(
+                identifier[0] == DOMAIN and identifier[1].startswith(ap_prefix)
                 for identifier in device.identifiers
             ):
                 continue
@@ -2704,9 +2804,13 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             entity_registry.async_remove(entity_entry.entity_id)
 
     async def async_reconcile_device_tracker_entities(
-        self, selected_macs: tuple[str, ...]
+        self,
+        selected_macs: tuple[str, ...],
+        *,
+        wifi_client_trackers_enabled: bool = False,
+        known_host_macs: frozenset[str] = frozenset(),
     ) -> None:
-        """Remove stale and re-enable integration-disabled tracker entities."""
+        """Reconcile picked and automatic Wi-Fi device tracker registry entries."""
         entity_registry = er.async_get(self.coordinator.hass)
         expected_unique_ids = {
             self.build_entity_unique_id(
@@ -2715,6 +2819,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             )
             for mac in selected_macs
         }
+        prefix = f"{self.entry.entry_id}_"
+        suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
 
         for entity_entry in er.async_entries_for_config_entry(
             entity_registry,
@@ -2725,13 +2831,26 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 or entity_entry.platform != DOMAIN
             ):
                 continue
-            if not entity_entry.unique_id.endswith(f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"):
+            if not entity_entry.unique_id.endswith(suffix):
                 continue
             if entity_entry.unique_id in expected_unique_ids:
                 if entity_entry.disabled_by == RegistryEntryDisabler.INTEGRATION:
                     entity_registry.async_update_entity(
                         entity_entry.entity_id, disabled_by=None
                     )
+                if entity_entry.hidden_by == RegistryEntryHider.INTEGRATION:
+                    entity_registry.async_update_entity(
+                        entity_entry.entity_id, hidden_by=None
+                    )
+                continue
+
+            entry_mac = (
+                entity_entry.unique_id[len(prefix) : -len(suffix)]
+                if entity_entry.unique_id.startswith(prefix)
+                else ""
+            )
+            formatted_mac = dr.format_mac(entry_mac) if entry_mac else ""
+            if wifi_client_trackers_enabled and formatted_mac in known_host_macs:
                 continue
 
             entity_registry.async_remove(entity_entry.entity_id)

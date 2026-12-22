@@ -50,6 +50,7 @@ from custom_components.firewalla_local.const import (
     CONF_WATCHED_DEVICE_ONLINE_WINDOW,
     CONF_WATCHED_DEVICES,
     CONF_WATCHED_USERS,
+    CONF_WIFI_CLIENT_TRACKERS,
     DEFAULT_DEVICE_TRACKER_AWAY_WINDOW_MINUTES,
     DEFAULT_ENABLE_NETWORK_ENTITIES,
     DEFAULT_ENABLE_SSID_ENTITIES,
@@ -57,6 +58,7 @@ from custom_components.firewalla_local.const import (
     DEFAULT_LLM_TOOL_MODE,
     DEFAULT_UPDATE_INTERVAL_MINUTES,
     DEFAULT_WATCHED_DEVICE_ONLINE_WINDOW_MINUTES,
+    DEFAULT_WIFI_CLIENT_TRACKERS,
     DOMAIN,
     MAX_UPDATE_INTERVAL_MINUTES,
     MIN_DEVICE_TRACKER_AWAY_WINDOW_MINUTES,
@@ -102,6 +104,7 @@ def _expected_options(overrides: dict[str, object] | None = None) -> dict[str, o
         CONF_WATCHED_USERS: [],
         CONF_ENABLE_NETWORK_ENTITIES: DEFAULT_ENABLE_NETWORK_ENTITIES,
         CONF_ENABLE_SSID_ENTITIES: DEFAULT_ENABLE_SSID_ENTITIES,
+        CONF_WIFI_CLIENT_TRACKERS: DEFAULT_WIFI_CLIENT_TRACKERS,
         CONF_LLM_TOOL_MODE: DEFAULT_LLM_TOOL_MODE,
     }
     if overrides:
@@ -2416,6 +2419,7 @@ async def test_system_settings_returns_to_main_menu_after_save(hass) -> None:
             CONF_WATCHED_DEVICE_ONLINE_WINDOW: 6,
             CONF_DEVICE_TRACKER_AWAY_WINDOW: 20,
             CONF_UPDATE_INTERVAL: 4,
+            CONF_WIFI_CLIENT_TRACKERS: False,
         },
     )
 
@@ -2426,6 +2430,7 @@ async def test_system_settings_returns_to_main_menu_after_save(hass) -> None:
             CONF_DEVICE_TRACKER_AWAY_WINDOW: 20,
             CONF_UPDATE_INTERVAL: 4,
             CONF_WATCHED_DEVICE_ONLINE_WINDOW: 6,
+            CONF_WIFI_CLIENT_TRACKERS: False,
         }
     )
 

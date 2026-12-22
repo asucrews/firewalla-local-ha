@@ -1890,3 +1890,179 @@ async def test_get_runtime_inventory_service_requires_selector_with_multiple_ent
             blocking=True,
             return_response=True,
         )
+
+
+async def test_ap_and_switch_devices_get_mac_connections_and_gold_unchanged(
+    hass: HomeAssistant,
+) -> None:
+    """Test D1 adds MAC connections to AP and switch devices, not the Gold device."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Core Switch"},
+                    },
+                    "ap-uid-fallback": {
+                        "model": "fwap-C",
+                        "sysConfig": {"name": "Hall AP"},
+                    },
+                }
+            }
+        },
+        "assets": {
+            "ap-uid-fallback": {
+                "mac": "02-00-00-00-03-01",
+                "healthy": "Healthy",
+            }
+        },
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_mock_snapshot(),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    device_registry = dr.async_get(hass)
+    gold_device = async_get_entry_device(
+        device_registry, (DOMAIN, "license-123"), entry.entry_id
+    )
+    ap_device = async_get_entry_device(
+        device_registry, (DOMAIN, "license-123_ap_02:00:00:00:01:01"), entry.entry_id
+    )
+    switch_device = async_get_entry_device(
+        device_registry, (DOMAIN, "license-123_ap_02:00:00:00:02:01"), entry.entry_id
+    )
+    fallback_ap_device = async_get_entry_device(
+        device_registry, (DOMAIN, "license-123_ap_ap-uid-fallback"), entry.entry_id
+    )
+
+    assert gold_device is not None
+    assert gold_device.connections == set()
+    assert ap_device is not None
+    assert ap_device.connections == {(dr.CONNECTION_NETWORK_MAC, "02:00:00:00:01:01")}
+    assert switch_device is not None
+    assert switch_device.connections == {
+        (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:02:01")
+    }
+    assert fallback_ap_device is not None
+    assert fallback_ap_device.connections == {
+        (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:03:01")
+    }
+
+
+async def test_ap_device_skips_mac_connection_when_owned_by_another_device(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test D1 skips MAC connection without merging or raising on collision."""
+    foreign_entry = MockConfigEntry(domain="upnp", unique_id="foreign-1")
+    foreign_entry.add_to_hass(hass)
+    device_registry = dr.async_get(hass)
+    foreign_device = device_registry.async_get_or_create(
+        config_entry_id=foreign_entry.entry_id,
+        identifiers={("upnp", "foreign-ap")},
+        connections={(dr.CONNECTION_NETWORK_MAC, "02:00:00:00:01:01")},
+        name="Existing UPnP Device",
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Core Switch"},
+                    },
+                }
+            }
+        },
+    }
+
+    with (
+        caplog.at_level("DEBUG", logger="custom_components.firewalla_local"),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_mock_snapshot(),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    ap_device = async_get_entry_device(
+        device_registry, (DOMAIN, "license-123_ap_02:00:00:00:01:01"), entry.entry_id
+    )
+    switch_device = async_get_entry_device(
+        device_registry, (DOMAIN, "license-123_ap_02:00:00:00:02:01"), entry.entry_id
+    )
+    reloaded_foreign = device_registry.async_get(foreign_device.id)
+
+    assert ap_device is not None
+    assert ap_device.id != foreign_device.id
+    assert ap_device.connections == set()
+    assert reloaded_foreign is not None
+    assert reloaded_foreign.connections == {
+        (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:01:01")
+    }
+    assert switch_device is not None
+    assert switch_device.connections == {
+        (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:02:01")
+    }
+    assert (
+        "Skipping MAC connection for Firewalla asset 02:00:00:00:01:01" in caplog.text
+    )

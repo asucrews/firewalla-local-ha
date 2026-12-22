@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.const import (
     PERCENTAGE,
+    REVOLUTIONS_PER_MINUTE,
+    STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -23,6 +25,9 @@ from homeassistant.helpers.entity_registry import RegistryEntryDisabler
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.firewalla_local.const import (
+    ATTR_AP_LOAD_5M,
+    ATTR_AP_LOAD_15M,
+    ATTR_AP_PORT_LINK_STATE,
     ATTR_INTEGRATION,
     ATTR_INTERNET_QUALITY_PING_LATENCY,
     ATTR_INTERNET_QUALITY_PING_LATENCY_MAX,
@@ -69,6 +74,8 @@ from custom_components.firewalla_local.const import (
     ATTR_SYSTEM_HOSTS_TOTAL,
     ATTR_SYSTEM_MEMORY_FREE_MB,
     ATTR_SYSTEM_MEMORY_USAGE_PERCENT,
+    ATTR_SYSTEM_PORT_DUPLEX,
+    ATTR_SYSTEM_PORTS,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT,
     ATTR_SYSTEM_SOFTWARE_VERSION,
     ATTR_SYSTEM_UPTIME,
@@ -2025,3 +2032,762 @@ async def test_ap_sensors_skip_switches_and_reconcile_stale_switch_entities(
             uid.startswith(f"{entry.entry_id}_ap_{non_ap_id}_")
             for uid in ap_sensor_uids
         )
+
+
+async def test_ap_uplink_mac_sensor_entity_id_match_nomatch_and_reconcile(
+    hass: HomeAssistant,
+) -> None:
+    """Test D2 AP Uplink MAC sensor: entity ID suffix, values, switches, reconcile."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                    "02:00:00:00:01:02": {
+                        "model": "fwap-C",
+                        "sysConfig": {"name": "Office AP"},
+                    },
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Core Switch"},
+                    },
+                }
+            }
+        },
+        "assets": {
+            "02:00:00:00:01:01": {
+                "activeUplink": "eth1.48",
+                "lldp": {
+                    "entries": [
+                        {"port": "eth1", "chassis_id": "02:00:00:00:00:01"},
+                    ]
+                },
+            },
+            "02:00:00:00:01:02": {
+                "activeUplink": "eth1.48",
+                "lldp": {
+                    "entries": [{"port": "eth0", "chassis_id": "02:00:00:00:00:02"}]
+                },
+            },
+        },
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    lab_uplink = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:01_uplink_mac_sensor"
+    )
+    assert lab_uplink.entity_id.endswith("_uplink_mac")
+    assert lab_uplink.name == "Lab AP Uplink MAC"
+    assert lab_uplink.state == "02:00:00:00:00:01"
+    lab_entry = registry.async_get(lab_uplink.entity_id)
+    assert lab_entry is not None
+    assert lab_entry.disabled_by is None
+    assert lab_entry.entity_category == EntityCategory.DIAGNOSTIC
+
+    office_uplink = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:02_uplink_mac_sensor"
+    )
+    assert office_uplink.entity_id.endswith("_uplink_mac")
+    assert office_uplink.state == STATE_UNKNOWN
+
+    # Switches must not get an Uplink MAC sensor.
+    assert (
+        registry.async_get_entity_id(
+            "sensor",
+            DOMAIN,
+            f"{entry.entry_id}_ap_02:00:00:00:02:01_uplink_mac_sensor",
+        )
+        is None
+    )
+
+    # Reconcile keeps Lab AP's uplink MAC sensor and drops removed APs.
+    await entry.runtime_data.integration_manager.async_reconcile_ap_entities(
+        ("02:00:00:00:01:01",)
+    )
+    assert registry.async_get(lab_uplink.entity_id) is not None
+    assert registry.async_get(office_uplink.entity_id) is None
+
+
+async def test_gold_health_sensors_and_no_fan_when_negative(
+    hass: HomeAssistant,
+) -> None:
+    """Test D4 Gold health sensors, diagnostic disks, absent fan, and reconcilers."""
+    refresh_timestamp = datetime(2026, 4, 2, 12, 0, 12, tzinfo=UTC)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "osUptime": 22690936,
+        "fanSpeed": "-1",
+        "sysMetrics": {
+            "cpuUsage1": [
+                {"user": 20, "sys": 15, "iowait": 5},
+                {"user": 22, "sys": 18, "iowait": 4},
+            ],
+            "memUsage": 0.76388,
+            "totalMem": 3861.65625,
+            "diskInfo": [
+                {"mount": "/", "capacity": 0.29},
+                {"mount": "/boot", "capacity": 0.18},
+                {"mount": "/boot/efi", "capacity": 0.01},
+                {"mount": "/var/lib/docker", "capacity": 0.03},
+                {"mount": "/log", "capacity": 0.8},
+                {"mount": "/data", "capacity": 0.06},
+                {"mount": "/home", "capacity": 0.62},
+            ],
+        },
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.coordinator.dt_util.utcnow",
+            return_value=refresh_timestamp,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient."
+            "async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+
+    cpu_state = _state_for_unique_suffix(hass, "sensor", "_system_cpu_usage_sensor")
+    assert cpu_state.name == "Firewalla CPU usage"
+    assert float(cpu_state.state) == pytest.approx(42.0)
+    assert cpu_state.attributes["unit_of_measurement"] == PERCENTAGE
+    assert cpu_state.attributes["state_class"] == "measurement"
+    assert registry.async_get(cpu_state.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    mem_state = _state_for_unique_suffix(hass, "sensor", "_system_memory_usage_sensor")
+    assert mem_state.name == "Firewalla Memory usage"
+    assert float(mem_state.state) == pytest.approx(76.4)
+    assert mem_state.attributes["unit_of_measurement"] == PERCENTAGE
+    assert mem_state.attributes["state_class"] == "measurement"
+    assert registry.async_get(mem_state.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    uptime_state = _state_for_unique_suffix(hass, "sensor", "_system_uptime_sensor")
+    assert uptime_state.name == "Firewalla Uptime"
+    expected_boot = datetime.fromtimestamp(
+        round((refresh_timestamp.timestamp() - 22690936) / 60) * 60, tz=UTC
+    )
+    assert uptime_state.state == expected_boot.isoformat()
+    assert uptime_state.attributes["device_class"] == "timestamp"
+    assert registry.async_get(uptime_state.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    expected_mounts = {
+        "root": ("/", "29"),
+        "boot": ("/boot", "18"),
+        "boot_efi": ("/boot/efi", "1"),
+        "var_lib_docker": ("/var/lib/docker", "3"),
+        "log": ("/log", "80"),
+        "data": ("/data", "6"),
+    }
+    disk_entity_ids: list[str] = []
+    for slug, (mount, expected_pct) in expected_mounts.items():
+        disk_state = _state_for_unique_suffix(
+            hass, "sensor", f"_system_disk_usage_{slug}_sensor"
+        )
+        assert disk_state.name == f"Firewalla Disk usage {mount}"
+        assert disk_state.state == expected_pct
+        assert disk_state.attributes["unit_of_measurement"] == PERCENTAGE
+        assert disk_state.attributes["state_class"] == "measurement"
+        disk_entry = registry.async_get(disk_state.entity_id)
+        assert disk_entry is not None
+        assert disk_entry.entity_category == EntityCategory.DIAGNOSTIC
+        disk_entity_ids.append(disk_state.entity_id)
+
+    # /home is excluded from primary mounts, matching System Status.
+    assert (
+        registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_system_disk_usage_home_sensor"
+        )
+        is None
+    )
+
+    # fanSpeed "-1" creates no fan sensor.
+    assert (
+        registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_system_fan_speed_sensor"
+        )
+        is None
+    )
+
+    # Existing System Status attributes remain intact.
+    system_state = _state_for_unique_suffix(
+        hass, "binary_sensor", "_system_status_binary_sensor"
+    )
+    assert system_state.attributes[ATTR_SYSTEM_CPU_USAGE_1M] == 42.0
+    assert system_state.attributes[ATTR_SYSTEM_MEMORY_USAGE_PERCENT] == 76.4
+    assert system_state.attributes[ATTR_SYSTEM_UPTIME_SECONDS] == 22690936
+
+    # Reconcilers must keep all Gold health sensors.
+    im = entry.runtime_data.integration_manager
+    await im.async_reconcile_ap_entities(())
+    await im.async_reconcile_speed_test_sensor_entities(())
+    await im.async_reconcile_ssid_entities(())
+    await im.async_reconcile_network_entities(())
+    for entity_id in [
+        cpu_state.entity_id,
+        mem_state.entity_id,
+        uptime_state.entity_id,
+        *disk_entity_ids,
+    ]:
+        assert registry.async_get(entity_id) is not None
+
+
+async def test_gold_fan_speed_sensor_setup_and_defensive_parsing(
+    hass: HomeAssistant,
+) -> None:
+    """Test D4 Fan speed sensor: created when >= 0, skipped on bool/garbage."""
+    # Entry 1: fanSpeed is boolean True -> must NOT be treated as 1 rpm.
+    entry_bad = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-bad-fan",
+        title="Firewalla Bad Fan",
+        data={
+            CONF_LICENSE: "license-bad-fan",
+            CONF_HOST: "192.0.2.10",
+            CONF_GID: "gid-bad",
+            CONF_EID: "eid-bad",
+            CONF_AID: "aid-bad",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry_bad.add_to_hass(hass)
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(
+            return_value={
+                "policyRules": [],
+                "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+                "fanSpeed": True,
+            }
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry_bad.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    assert (
+        registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry_bad.entry_id}_system_fan_speed_sensor"
+        )
+        is None
+    )
+    await hass.config_entries.async_unload(entry_bad.entry_id)
+    await hass.config_entries.async_remove(entry_bad.entry_id)
+
+    # Entry 2: fanSpeed "2400" at setup -> sensor created, updates defensively.
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-fan",
+        title="Firewalla Fan",
+        data={
+            CONF_LICENSE: "license-fan",
+            CONF_HOST: "192.0.2.11",
+            CONF_GID: "gid-fan",
+            CONF_EID: "eid-fan",
+            CONF_AID: "aid-fan",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    def _fan_payload(fan_value: object) -> dict[str, object]:
+        return {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "fanSpeed": fan_value,
+        }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(
+            side_effect=[
+                _fan_payload("2400"),
+                _fan_payload("-1"),
+                _fan_payload(True),
+                _fan_payload("0"),
+            ]
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        fan_state = _state_for_unique_suffix(hass, "sensor", "_system_fan_speed_sensor")
+        assert fan_state.name == "Firewalla Fan speed"
+        assert fan_state.state == "2400"
+        assert fan_state.attributes["unit_of_measurement"] == REVOLUTIONS_PER_MINUTE
+        assert fan_state.attributes["state_class"] == "measurement"
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(fan_state.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(fan_state.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(fan_state.entity_id).state == "0"  # type: ignore[union-attr]
+
+
+async def test_gold_port_entities_defensive_parsing_and_reconcile(
+    hass: HomeAssistant,
+) -> None:
+    """Test D5 Gold port binary/sensor entities, sorted order, and reconcilers."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    # Deliberately insert eth2 before eth0 to verify port sorting.
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "nicStates": {
+            "eth2": {
+                "carrier": True,
+                "speed": True,
+                "duplex": "",
+                "linkDown": True,
+                "rxError": "bad",
+                "txError": False,
+                "crcError": -1,
+            },
+            "eth0": {
+                "carrier": "1",
+                "speed": "2500",
+                "duplex": "full",
+                "address": "02:00:00:00:00:10",
+                "linkDown": 2,
+                "rxError": 1,
+                "txError": 3,
+                "crcError": 4,
+            },
+            "eth1": {
+                "carrier": "0",
+                "speed": "-1",
+                "duplex": "unknown",
+                "linkDown": 0,
+                "rxError": 0,
+                "txError": 0,
+                "crcError": 0,
+            },
+        },
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert list(entry.runtime_data.integration_manager.get_system_ports()) == [
+        "eth0",
+        "eth1",
+        "eth2",
+    ]
+
+    registry = er.async_get(hass)
+
+    # eth0: carrier "1", speed 2500, link_drops 2, errors 8
+    eth0_link = _state_for_unique_suffix(
+        hass, "binary_sensor", "_port_eth0_binary_sensor"
+    )
+    assert eth0_link.name == "Firewalla Port eth0"
+    assert eth0_link.state == STATE_ON
+    assert eth0_link.attributes["device_class"] == "connectivity"
+    assert eth0_link.attributes[ATTR_SYSTEM_PORT_DUPLEX] == "full"
+    assert registry.async_get(eth0_link.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    eth0_speed = _state_for_unique_suffix(hass, "sensor", "_port_eth0_speed_sensor")
+    assert eth0_speed.name == "Firewalla Port eth0 speed"
+    assert eth0_speed.state == "2500"
+    assert eth0_speed.attributes["device_class"] == "data_rate"
+    assert (
+        eth0_speed.attributes["unit_of_measurement"]
+        == UnitOfDataRate.MEGABITS_PER_SECOND
+    )
+    assert eth0_speed.attributes["state_class"] == "measurement"
+    assert registry.async_get(eth0_speed.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    eth0_drops = _state_for_unique_suffix(
+        hass, "sensor", "_port_eth0_link_drops_sensor"
+    )
+    assert eth0_drops.name == "Firewalla Port eth0 link drops"
+    assert eth0_drops.state == "2"
+    assert eth0_drops.attributes["state_class"] == "total_increasing"
+    assert (
+        registry.async_get(eth0_drops.entity_id).entity_category  # type: ignore[union-attr]
+        == EntityCategory.DIAGNOSTIC
+    )
+
+    eth0_errors = _state_for_unique_suffix(hass, "sensor", "_port_eth0_errors_sensor")
+    assert eth0_errors.name == "Firewalla Port eth0 errors"
+    assert eth0_errors.state == "8"
+    assert eth0_errors.attributes["state_class"] == "total_increasing"
+    assert (
+        registry.async_get(eth0_errors.entity_id).entity_category  # type: ignore[union-attr]
+        == EntityCategory.DIAGNOSTIC
+    )
+
+    # eth1: carrier "0", speed "-1" -> unknown, 0 drops / 0 errors
+    eth1_link = _state_for_unique_suffix(
+        hass, "binary_sensor", "_port_eth1_binary_sensor"
+    )
+    assert eth1_link.state == STATE_OFF
+    assert eth1_link.attributes[ATTR_SYSTEM_PORT_DUPLEX] == "unknown"
+    eth1_speed = _state_for_unique_suffix(hass, "sensor", "_port_eth1_speed_sensor")
+    assert eth1_speed.state == STATE_UNKNOWN
+    eth1_drops = _state_for_unique_suffix(
+        hass, "sensor", "_port_eth1_link_drops_sensor"
+    )
+    assert eth1_drops.state == "0"
+    eth1_errors = _state_for_unique_suffix(hass, "sensor", "_port_eth1_errors_sensor")
+    assert eth1_errors.state == "0"
+
+    # eth2: booleans/garbage do NOT parse as True/1
+    eth2_link = _state_for_unique_suffix(
+        hass, "binary_sensor", "_port_eth2_binary_sensor"
+    )
+    assert eth2_link.state == STATE_OFF
+    assert eth2_link.attributes[ATTR_SYSTEM_PORT_DUPLEX] is None
+    eth2_speed = _state_for_unique_suffix(hass, "sensor", "_port_eth2_speed_sensor")
+    assert eth2_speed.state == STATE_UNKNOWN
+    eth2_drops = _state_for_unique_suffix(
+        hass, "sensor", "_port_eth2_link_drops_sensor"
+    )
+    assert eth2_drops.state == STATE_UNKNOWN
+    eth2_errors = _state_for_unique_suffix(hass, "sensor", "_port_eth2_errors_sensor")
+    assert eth2_errors.state == STATE_UNKNOWN
+
+    # System Status ports attribute remains intact.
+    system_state = _state_for_unique_suffix(
+        hass, "binary_sensor", "_system_status_binary_sensor"
+    )
+    assert system_state.attributes[ATTR_SYSTEM_PORTS]["eth0"] == {
+        "link": "up",
+        "speed_mbps": 2500,
+        "mac": "02:00:00:00:00:10",
+    }
+
+    # Reconcilers keep all Gold port entities.
+    im = entry.runtime_data.integration_manager
+    await im.async_reconcile_ap_entities(())
+    await im.async_reconcile_speed_test_sensor_entities(())
+    await im.async_reconcile_ssid_entities(())
+    await im.async_reconcile_network_entities(())
+    for entity_id in (
+        eth0_link.entity_id,
+        eth0_speed.entity_id,
+        eth0_drops.entity_id,
+        eth0_errors.entity_id,
+    ):
+        assert registry.async_get(entity_id) is not None
+
+    # Refresh with eth2 removed -> eth2 entities become unavailable.
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(
+            return_value={
+                "policyRules": [],
+                "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+                "nicStates": {"eth0": payload["nicStates"]["eth0"]},  # type: ignore[index]
+            }
+        ),
+    ):
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    assert hass.states.get(eth2_link.entity_id).state == STATE_UNAVAILABLE  # type: ignore[union-attr]
+    assert hass.states.get(eth2_speed.entity_id).state == STATE_UNAVAILABLE  # type: ignore[union-attr]
+
+
+async def test_ap_ports_and_extras_entities_switches_and_reconcile(
+    hass: HomeAssistant,
+) -> None:
+    """Test D6 AP Ethernet ports, D7 AP extras, switch exclusion, and reconcile."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                    "02:00:00:00:01:02": {
+                        "model": "fwap-C",
+                        "sysConfig": {"name": "Office AP"},
+                    },
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Core Switch"},
+                    },
+                }
+            }
+        },
+        "assets": {
+            "02:00:00:00:01:01": {
+                "eths": {
+                    "eth1": {
+                        "connected": True,
+                        "linkSpeed": 2500,
+                        "txBytes": 2048,
+                        "rxBytes": 4096,
+                        "linkState": "forwarding",
+                    },
+                    "eth0": {
+                        "connected": False,
+                        "txBytes": 100,
+                        "rxBytes": 200,
+                        "linkState": "disabled",
+                    },
+                },
+                "ecmConnCount": 37,
+                "loadAvg": "2.22 2.19 2.10",
+                "freeOverlayfs": 0.8057,
+            },
+            "02:00:00:00:01:02": {
+                "eths": {
+                    "eth0": {
+                        "connected": True,
+                        "linkSpeed": 1000,
+                        "txBytes": 50,
+                        "rxBytes": 60,
+                        "linkState": "forwarding",
+                    }
+                },
+                "ecmConnCount": True,
+                "loadAvg": "bad",
+                "freeOverlayfs": -0.5,
+            },
+            # Switches must never receive AP port or AP extra entities.
+            "02:00:00:00:02:01": {
+                "eths": {"eth0": {"connected": True, "linkSpeed": 1000}},
+                "ecmConnCount": 5,
+                "loadAvg": "1.0 1.0 1.0",
+                "freeOverlayfs": 0.5,
+            },
+        },
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+
+    # Lab AP port eth0 (disconnected, no linkSpeed -> unknown)
+    eth0_link = _state_for_unique_suffix(
+        hass, "binary_sensor", "_ap_02:00:00:00:01:01_port_eth0_binary_sensor"
+    )
+    assert eth0_link.name == "Lab AP Port eth0"
+    assert eth0_link.state == STATE_OFF
+    assert eth0_link.attributes["device_class"] == "connectivity"
+    assert eth0_link.attributes[ATTR_AP_PORT_LINK_STATE] == "disabled"
+    assert registry.async_get(eth0_link.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    eth0_speed = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:01_port_eth0_speed_sensor"
+    )
+    assert eth0_speed.name == "Lab AP Port eth0 speed"
+    assert eth0_speed.state == STATE_UNKNOWN
+
+    # Lab AP port eth1 (connected, 2500 Mbit/s, tx/rx bytes)
+    eth1_link = _state_for_unique_suffix(
+        hass, "binary_sensor", "_ap_02:00:00:00:01:01_port_eth1_binary_sensor"
+    )
+    assert eth1_link.state == STATE_ON
+    assert eth1_link.attributes[ATTR_AP_PORT_LINK_STATE] == "forwarding"
+
+    eth1_speed = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:01_port_eth1_speed_sensor"
+    )
+    assert eth1_speed.name == "Lab AP Port eth1 speed"
+    assert eth1_speed.state == "2500"
+    assert eth1_speed.attributes["device_class"] == "data_rate"
+    assert (
+        eth1_speed.attributes["unit_of_measurement"]
+        == UnitOfDataRate.MEGABITS_PER_SECOND
+    )
+    assert eth1_speed.attributes["state_class"] == "measurement"
+
+    eth1_tx = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:01_port_eth1_tx_bytes_sensor"
+    )
+    assert eth1_tx.name == "Lab AP Port eth1 transmitted"
+    assert eth1_tx.state == "2048"
+    assert eth1_tx.attributes["device_class"] == "data_size"
+    assert eth1_tx.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+    assert eth1_tx.attributes["state_class"] == "total_increasing"
+
+    eth1_rx = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:01_port_eth1_rx_bytes_sensor"
+    )
+    assert eth1_rx.name == "Lab AP Port eth1 received"
+    assert eth1_rx.state == "4096"
+    assert eth1_rx.attributes["device_class"] == "data_size"
+    assert eth1_rx.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+    assert eth1_rx.attributes["state_class"] == "total_increasing"
+
+    # Lab AP extras
+    ecm = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:01_active_connections_sensor"
+    )
+    assert ecm.name == "Lab AP Active connections"
+    assert ecm.state == "37"
+    assert ecm.attributes["state_class"] == "measurement"
+    assert registry.async_get(ecm.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    load = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:01_load_average_sensor"
+    )
+    assert load.name == "Lab AP Load average"
+    assert float(load.state) == pytest.approx(2.22)
+    assert load.attributes["state_class"] == "measurement"
+    assert load.attributes[ATTR_AP_LOAD_5M] == 2.19
+    assert load.attributes[ATTR_AP_LOAD_15M] == 2.10
+    assert registry.async_get(load.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    storage = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:01_free_storage_sensor"
+    )
+    assert storage.name == "Lab AP Free storage"
+    assert float(storage.state) == pytest.approx(80.6)
+    assert storage.attributes["unit_of_measurement"] == PERCENTAGE
+    assert storage.attributes["state_class"] == "measurement"
+    assert (
+        registry.async_get(storage.entity_id).entity_category  # type: ignore[union-attr]
+        == EntityCategory.DIAGNOSTIC
+    )
+
+    # Office AP garbage extras -> STATE_UNKNOWN
+    office_ecm = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:02_active_connections_sensor"
+    )
+    office_load = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:02_load_average_sensor"
+    )
+    office_storage = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:02_free_storage_sensor"
+    )
+    assert office_ecm.state == STATE_UNKNOWN
+    assert office_load.state == STATE_UNKNOWN
+    assert office_load.attributes[ATTR_AP_LOAD_5M] is None
+    assert office_load.attributes[ATTR_AP_LOAD_15M] is None
+    assert office_storage.state == STATE_UNKNOWN
+
+    # Switch must have NO AP port or extra entities.
+    assert not any(
+        e.unique_id.startswith(f"{entry.entry_id}_ap_02:00:00:00:02:01_")
+        and not e.unique_id.endswith("_system_status_binary_sensor")
+        for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    )
+
+    # Reconcile keeps Lab AP's new entities and drops Office AP's.
+    await entry.runtime_data.integration_manager.async_reconcile_ap_entities(
+        ("02:00:00:00:01:01", "02:00:00:00:02:01")
+    )
+    for kept_id in (
+        eth0_link.entity_id,
+        eth0_speed.entity_id,
+        eth1_link.entity_id,
+        eth1_speed.entity_id,
+        eth1_tx.entity_id,
+        eth1_rx.entity_id,
+        ecm.entity_id,
+        load.entity_id,
+        storage.entity_id,
+    ):
+        assert registry.async_get(kept_id) is not None
+    assert registry.async_get(office_ecm.entity_id) is None
+    assert registry.async_get(office_load.entity_id) is None
+    assert registry.async_get(office_storage.entity_id) is None

@@ -103,6 +103,7 @@
           "device_tracker_away_window": "Device-tracker away window (minutes)",
           "enable_network_entities": "Enable network status entities",
           "enable_ssid_entities": "Enable SSID status entities",
+          "wifi_client_trackers": "Expose Wi-Fi client device trackers",
           "llm_tool_mode": "AI assistant (MCP) tool access",
           "return_to_main_menu": "Back to main menu without saving",
           "update_interval": "Update interval (minutes)",
@@ -110,6 +111,7 @@
         },
         "data_description": {
           "device_tracker_away_window": "How long a tracked device stays home after its last activity. Presence only: this does not affect the device counters or connectivity.",
+          "wifi_client_trackers": "Automatically create hidden, enabled device_tracker entities for Wi-Fi clients with access-point attributes for network topology maps.",
           "llm_tool_mode": "Controls which tools the assistant can use. Levels above Summary only send network detail to your LLM provider, so use the lowest you need and consider who operates it. Requires Core 2026.10 or newer.",
           "update_interval": "How often to poll the Firewalla box. Shorter intervals update faster but load the local API more, so keep this shorter than the windows below.",
           "watched_device_online_window": "How long a device can be idle and still count as connected. Applies to the device counters, the VPN peer counts, and the device list, not only to watched devices."
@@ -333,6 +335,23 @@
           }
         }
       },
+      "system_port": {
+        "name": "Port {port}",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_port": "Shows whether this physical Firewalla port currently has link"
+            }
+          },
+          "duplex": {
+            "name": "Duplex"
+          }
+        }
+      },
       "ap_status": {
         "name": "AP Status",
         "state_attributes": {
@@ -436,6 +455,23 @@
             "state": {
               "purpose_ap_health": "Shows whether the Firewalla access point reports an unhealthy condition"
             }
+          }
+        }
+      },
+      "ap_port": {
+        "name": "Port {port}",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_port": "Shows whether this access point Ethernet port is currently connected"
+            }
+          },
+          "link_state": {
+            "name": "Link state"
           }
         }
       },
@@ -666,6 +702,24 @@
           },
           "host_device_type": {
             "name": "Device type"
+          },
+          "ap_mac": {
+            "name": "AP MAC"
+          },
+          "bssid": {
+            "name": "BSSID"
+          },
+          "access_point": {
+            "name": "Access point"
+          },
+          "ssid": {
+            "name": "SSID"
+          },
+          "band": {
+            "name": "Band"
+          },
+          "is_wired": {
+            "name": "Wired"
           }
         }
       }
@@ -731,6 +785,24 @@
           },
           "host_device_type": {
             "name": "Device type"
+          },
+          "ap_mac": {
+            "name": "AP MAC"
+          },
+          "bssid": {
+            "name": "BSSID"
+          },
+          "access_point": {
+            "name": "Access point"
+          },
+          "ssid": {
+            "name": "SSID"
+          },
+          "band": {
+            "name": "Band"
+          },
+          "is_wired": {
+            "name": "Wired"
           }
         }
       }
@@ -762,6 +834,118 @@
           },
           "active_by_category_complete": {
             "name": "Category counts complete"
+          }
+        }
+      },
+      "system_cpu_usage": {
+        "name": "CPU usage",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_cpu_usage": "Shows the 1-minute average CPU usage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "system_memory_usage": {
+        "name": "Memory usage",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_memory_usage": "Shows the memory usage percentage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "system_uptime": {
+        "name": "Uptime",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_uptime": "Shows when the Firewalla box last booted"
+            }
+          }
+        }
+      },
+      "system_disk_usage": {
+        "name": "Disk usage {mount}",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_disk_usage": "Shows disk usage percentage for this Firewalla box mount point"
+            }
+          }
+        }
+      },
+      "system_fan_speed": {
+        "name": "Fan speed",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_fan_speed": "Shows the cooling fan speed reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "system_port_speed": {
+        "name": "Port {port} speed",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_port_speed": "Shows the negotiated link speed for this physical Firewalla port"
+            }
+          }
+        }
+      },
+      "system_port_link_drops": {
+        "name": "Port {port} link drops",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_port_link_drops": "Shows the cumulative link drop count for this physical Firewalla port"
+            }
+          }
+        }
+      },
+      "system_port_errors": {
+        "name": "Port {port} errors",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_port_errors": "Shows the cumulative receive, transmit, and CRC error count for this physical Firewalla port"
+            }
           }
         }
       },
@@ -1222,6 +1406,20 @@
           }
         }
       },
+      "ap_uplink_mac": {
+        "name": "Uplink MAC",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_uplink_mac": "Shows the MAC address of the upstream neighbor detected on this access point's active uplink"
+            }
+          }
+        }
+      },
       "ap_uplink_speed": {
         "name": "Uplink speed",
         "state_attributes": {
@@ -1232,6 +1430,96 @@
             "name": "Purpose",
             "state": {
               "purpose_ap_uplink_speed": "Shows the negotiated uplink port speed for this access point"
+            }
+          }
+        }
+      },
+      "ap_port_speed": {
+        "name": "Port {port} speed",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_port_speed": "Shows the negotiated link speed for this access point Ethernet port"
+            }
+          }
+        }
+      },
+      "ap_port_tx_bytes": {
+        "name": "Port {port} transmitted",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_port_traffic": "Shows cumulative traffic reported on this access point Ethernet port"
+            }
+          }
+        }
+      },
+      "ap_port_rx_bytes": {
+        "name": "Port {port} received",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_port_traffic": "Shows cumulative traffic reported on this access point Ethernet port"
+            }
+          }
+        }
+      },
+      "ap_active_connections": {
+        "name": "Active connections",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_active_connections": "Shows the active connection count reported by this access point"
+            }
+          }
+        }
+      },
+      "ap_load_average": {
+        "name": "Load average",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_load_average": "Shows the CPU load average reported by this access point"
+            }
+          },
+          "load_5m": {
+            "name": "Load average (5m)"
+          },
+          "load_15m": {
+            "name": "Load average (15m)"
+          }
+        }
+      },
+      "ap_free_storage": {
+        "name": "Free storage",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_free_storage": "Shows the free overlayfs storage percentage reported by this access point"
             }
           }
         }

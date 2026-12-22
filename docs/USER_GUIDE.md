@@ -522,8 +522,9 @@ Home Assistant.
 - **Manage SSID entities:** Toggle per-SSID status binary sensors and toggle
   switches for every wireless network when Firewalla AP7 access points are
   present.
-- **General options:** Adjust the local polling interval and timing settings
-  without re-pairing the box.
+- **General options:** Adjust the local polling interval, timing windows,
+  and automatic **Expose Wi-Fi client device trackers** setting without
+  re-pairing the box.
 - **AI assistant (MCP) tool access:** Choose how much of the integration to
   expose to AI assistants. Shown only on Home Assistant Core 2026.10 or newer;
   see [AI assistants and MCP](#ai-assistants-and-mcp).
@@ -582,6 +583,10 @@ and management surfaces.
 It currently exposes:
 
 - a system-status binary sensor
+- router health sensors (CPU usage, memory usage, boot-time uptime, diagnostic
+  per-mount disk usage, and fan speed when the hardware reports one)
+- per-port physical Ethernet entities (connectivity binary sensor, speed, and
+  diagnostic link-drop and error counters)
 - WAN-scoped speed-test download, upload, and latency sensors
 - WAN-scoped internet-quality ping latency and packet-loss sensors
 - a diagnostic `Sync runtime` button
@@ -737,6 +742,32 @@ next polling interval. After a successful refresh, the system-status entity's
 `runtime_data_updated_at` attribute updates to the latest runtime snapshot
 time.
 
+### Router health and Ethernet port entities
+
+The main Firewalla device exposes dedicated sensors matching the health and
+interface values in **System Status** (all existing System Status attributes
+remain unchanged):
+
+- **CPU usage** (`%`) — 1-minute average CPU utilization
+- **Memory usage** (`%`) — percentage of box memory in use
+- **Uptime** (`timestamp`) — box boot timestamp rounded to the nearest minute
+- **Disk usage `<mount>`** (`%`, diagnostic) — one sensor per primary system
+  mount (`/`, `/boot`, `/boot/efi`, `/var/lib/docker`, `/log`, `/data`)
+- **Fan speed** (`rpm`) — created at setup only when the box reports a
+  non-negative `fanSpeed` (omitted on fanless models such as Gold SE)
+
+For each physical Ethernet port reported in `nicStates` (sorted by port name),
+the router device also exposes:
+
+- **Port `<port>`** (`connectivity` binary sensor) — `on` when link carrier is
+  active, with `duplex` attribute
+- **Port `<port>` speed** (`Mbit/s`) — negotiated link speed (`unknown` when
+  the port is down or inactive)
+- **Port `<port>` link drops** (diagnostic, `total_increasing`) — cumulative
+  `linkDown` counter
+- **Port `<port>` errors** (diagnostic, `total_increasing`) — cumulative sum of
+  `rxError`, `txError`, and `crcError`
+
 ## Per-network monitoring
 
 When enabled, the integration creates one status binary sensor per Firewalla
@@ -831,7 +862,8 @@ When Firewalla AP7 access points are present, the integration creates one Home
 Assistant device per access point, linked to the main Firewalla box device as
 its parent.
 
-Each AP device exposes:
+Each AP device also registers its hardware MAC connection in the Home Assistant
+device registry (skipped if another device already owns that MAC) and exposes:
 
 - **AP Status** binary sensor — reflects whether the access point is currently
   present in the runtime payload
@@ -845,12 +877,24 @@ Each AP device exposes:
   `6 GHz`)
 - **Channel utilization `<band>`** sensors — raw channel utilization percentage
   (`%`) for each band present on that AP
+- **Active connections** sensor — active connection count (`ecmConnCount`)
+- **Load average** sensor — 1-minute load average from `loadAvg`, with
+  `load_5m` and `load_15m` attributes
+- **Port `<port>`** entities for each Ethernet port in `eths`:
+  - **Port `<port>`** (`connectivity` binary sensor) — link state from
+    `connected`, with `link_state` attribute (`forwarding` / `disabled`)
+  - **Port `<port>` speed** (`Mbit/s`) — negotiated `linkSpeed` (`unknown` when
+    down)
+  - **Port `<port>` transmitted** / **received** (`B`, `total_increasing`) —
+    cumulative Ethernet byte counters
 - **Diagnostic sensors** (enabled by default under the Diagnostic category):
   - **Radio temperature `<band>`** (°C) for each present band
   - **CPU usage** (%)
   - **Free memory** (%)
+  - **Free storage** (%) — free overlayfs storage (`freeOverlayfs`)
   - **Uptime** (boot timestamp rounded to the minute)
   - **Latency to Firewalla** (ms)
+  - **Uplink MAC** — LLDP upstream neighbor MAC on the active uplink port
   - **Uplink speed** (Mbit/s of the active connected Ethernet port)
 
 > Note on **Channel utilization**: the sensor exposes the raw percentage
@@ -888,8 +932,9 @@ management screen.
 ## Per-switch monitoring
 
 When Firewalla switches (`fwsw-*` models) are managed by the box's AP controller,
-the integration creates one Home Assistant device per switch, linked to the main
-Firewalla box device as its parent.
+the integration creates one Home Assistant device per switch (with its hardware
+MAC connection in the device registry, skipped if already owned by another
+device), linked to the main Firewalla box device as its parent.
 
 Each switch device exposes:
 
@@ -1027,6 +1072,35 @@ its tracker stays associated with the client host and keeps its name.
 - reloading or temporarily unloading the config entry preserves the registry
   identity so the tracker and tracked-client host come back with the same
   entity and host identity on setup
+
+### Automatic Wi-Fi client trackers (network map)
+
+When **Expose Wi-Fi client device trackers** is enabled in **System settings**
+(on by default), the integration also creates a `device_tracker` entity for
+every Wi-Fi client whose `staInfo` resolves to a configured Firewalla AP7 access
+point:
+
+- **Hidden, enabled by default:** automatic Wi-Fi trackers are hidden from the
+  default UI (`visible = False`) so dozens of client entities do not clutter
+  dashboards, while remaining **enabled** so Home Assistant records their state
+  and attributes for network-topology integrations
+- **No extra devices created:** unlike hand-picked device trackers, automatic
+  Wi-Fi trackers do not create tracked-client devices in the device registry
+  (Home Assistant links them to any existing device sharing that MAC)
+- **Deduplication with hand-picked trackers:** if you also pick a Wi-Fi client
+  under **Manage device trackers**, one entity serves both roles and keeps your
+  picked visibility, tracked-client device, and away-window presence rule
+- **Presence rule:** an automatic (unpicked) Wi-Fi tracker reports `home` while
+  the host has a matched AP7 `staInfo` entry, and `not_home` otherwise
+- **Network-map attributes:** while a client has a matched AP7 `staInfo` entry,
+  both automatic and hand-picked trackers expose `ap_mac` (the AP's MAC),
+  `bssid`, `access_point` (AP name), `ssid`, `band`, and `is_wired: false`. When
+  the host is not currently on Wi-Fi, those keys are omitted rather than left
+  stale so topology consumers never attach an offline or wired client to an AP
+- **Lifecycle:** new Wi-Fi clients discovered on refresh are added without
+  reloading; at setup, stale automatic trackers for hosts no longer in the
+  inventory (or all automatic trackers when the option is turned off) are
+  cleaned up without touching hand-picked trackers
 
 ## Rule-backed switches
 

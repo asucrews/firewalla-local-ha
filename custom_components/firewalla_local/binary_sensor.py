@@ -40,6 +40,7 @@ from .const import (
     ATTR_AP_MODEL,
     ATTR_AP_NAME,
     ATTR_AP_PAUSE_WIFI,
+    ATTR_AP_PORT_LINK_STATE,
     ATTR_AP_TIMEZONE,
     ATTR_AP_TX_POWER,
     ATTR_AP_TX_POWER_2G,
@@ -94,6 +95,7 @@ from .const import (
     ATTR_SYSTEM_LLDP_ENABLED,
     ATTR_SYSTEM_MEMORY_FREE_MB,
     ATTR_SYSTEM_MEMORY_USAGE_PERCENT,
+    ATTR_SYSTEM_PORT_DUPLEX,
     ATTR_SYSTEM_PORTS,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT_TIMESTAMP,
@@ -147,24 +149,29 @@ from .const import (
     MANUFACTURER,
     TRANS_KEY_ENTITY_BINARY_SENSOR_ALARM_ACTIVE,
     TRANS_KEY_ENTITY_BINARY_SENSOR_AP_HEALTH,
+    TRANS_KEY_ENTITY_BINARY_SENSOR_AP_PORT,
     TRANS_KEY_ENTITY_BINARY_SENSOR_AP_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_NETWORK,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SSID,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_STATUS,
+    TRANS_KEY_ENTITY_BINARY_SENSOR_SYSTEM_PORT,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SYSTEM_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_WAN_FAILOVER,
     TRANS_KEY_ENTITY_BINARY_SENSOR_WATCHED_DEVICE,
     TRANS_KEY_PURPOSE_ALARM_ACTIVITY,
     TRANS_KEY_PURPOSE_AP_HEALTH,
+    TRANS_KEY_PURPOSE_AP_PORT,
     TRANS_KEY_PURPOSE_AP_STATUS,
     TRANS_KEY_PURPOSE_NETWORK,
     TRANS_KEY_PURPOSE_SSID,
     TRANS_KEY_PURPOSE_SWITCH_STATUS,
     TRANS_KEY_PURPOSE_SYSTEM_BOOT_STATUS,
+    TRANS_KEY_PURPOSE_SYSTEM_PORT,
     TRANS_KEY_PURPOSE_WAN_FAILOVER,
     TRANS_KEY_PURPOSE_WATCHED_DEVICE_CONNECTIVITY,
     TRANS_PLACEHOLDER_NETWORK_KIND,
     TRANS_PLACEHOLDER_NETWORK_NAME,
+    TRANS_PLACEHOLDER_PORT,
     TRANS_PLACEHOLDER_SSID_KIND,
     TRANS_PLACEHOLDER_SSID_NAME,
     WAN_MODE_PRIMARY_STANDBY,
@@ -180,6 +187,7 @@ from .helpers.wan_publish import serialize_wan_health, serialize_wan_routing
 from .managers.wireless_manager import (
     FirewallaAccessPoint,
     FirewallaAccessPointLive,
+    FirewallaAccessPointPortLive,
     FirewallaSsidProfile,
     FirewallaStaConnection,
     FirewallaWirelessConnection,
@@ -189,6 +197,7 @@ from .models import (
     FirewallaHostRuntime,
     FirewallaNetwork,
     FirewallaNetworkKind,
+    FirewallaSystemPortState,
     FirewallaWanRouting,
     FirewallaWanUsageSummary,
 )
@@ -197,7 +206,7 @@ from .utils.network import (
     wan_health_by_interface,
     wan_role,
 )
-from .utils.values import iso_instant, normalized_int
+from .utils.values import iso_instant
 
 PARALLEL_UPDATES = 0
 
@@ -235,10 +244,23 @@ async def async_setup_entry(
             ap_entities.append(
                 FirewallaAccessPointHealthBinarySensor(entry, ap.asset_id)
             )
+            if (
+                live := wireless_manager.get_access_point_live(ap.asset_id)
+            ) is not None:
+                ap_entities.extend(
+                    FirewallaAccessPointPortBinarySensor(entry, ap.asset_id, port_name)
+                    for port_name in live.ports
+                )
+
+    system_port_entities = [
+        FirewallaSystemPortBinarySensor(entry, port_name)
+        for port_name in entry.runtime_data.integration_manager.get_system_ports()
+    ]
 
     async_add_entities(
         [
             FirewallaSystemStatusBinarySensor(entry),
+            *system_port_entities,
             FirewallaWanFailoverBinarySensor(entry),
             FirewallaAlarmActiveBinarySensor(entry),
             *network_entities,
@@ -385,35 +407,16 @@ class FirewallaSystemStatusBinarySensor(FirewallaEntity, BinarySensorEntity):
 
     def _build_ports_attribute(self) -> dict[str, dict[str, str | int | None]]:
         """Return the physical port link/speed/MAC map from nicStates."""
-        raw_nic_states = (self.coordinator.last_init_payload or {}).get("nicStates")
-        if not isinstance(raw_nic_states, dict):
-            return {}
-
-        ports: dict[str, dict[str, str | int | None]] = {}
-        for port_name, raw_state in raw_nic_states.items():
-            if not isinstance(port_name, str) or not port_name:
-                continue
-            if not isinstance(raw_state, dict):
-                continue
-            carrier = raw_state.get("carrier")
-            speed = raw_state.get("speed")
-            ports[port_name] = {
-                "link": "up" if carrier == "1" else "down",
-                "speed_mbps": self._normalized_port_speed(speed),
-                "mac": raw_state.get("address"),
+        return {
+            port_name: {
+                "link": "up" if port_state.connected else "down",
+                "speed_mbps": port_state.speed_mbps,
+                "mac": port_state.mac,
             }
-        return ports
-
-    @staticmethod
-    def _normalized_port_speed(value: object) -> int | None:
-        """Return a port speed in Mbps, or None when unknown/inactive.
-
-        The box reports this as a numeric string and uses ``-1`` for an
-        inactive port, so a non-positive reading means "no link" rather than
-        "zero speed".
-        """
-        parsed = normalized_int(value)
-        return parsed if parsed is not None and parsed > 0 else None
+            for port_name, port_state in (
+                self.integration_manager.get_system_ports().items()
+            )
+        }
 
     def _build_bluetooth_mac_attribute(self) -> str | None:
         """Return the box Bluetooth MAC from the init payload."""
@@ -491,6 +494,50 @@ class FirewallaSystemStatusBinarySensor(FirewallaEntity, BinarySensorEntity):
         if total_hours > 0:
             return f"{total_hours}h {minutes:02d}m"
         return f"{total_minutes}m"
+
+
+class FirewallaSystemPortBinarySensor(FirewallaEntity, BinarySensorEntity):
+    """Expose physical link connectivity for one router Ethernet port."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_translation_key = TRANS_KEY_ENTITY_BINARY_SENSOR_SYSTEM_PORT
+
+    def __init__(self, entry: FirewallaConfigEntry, port: str) -> None:
+        """Initialize one router physical-port binary sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._port = port
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_PORT: port}
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"port_{port}",
+            suffix=ENTITY_SUFFIX_BINARY_SENSOR,
+        )
+
+    @property
+    def _port_state(self) -> FirewallaSystemPortState | None:
+        """Return the current normalized port state."""
+        return self.integration_manager.get_system_ports().get(self._port)
+
+    @property
+    def available(self) -> bool:
+        """Return whether this physical port is present in nicStates."""
+        return super().available and self._port_state is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True when the port reports carrier == '1'."""
+        port_state = self._port_state
+        return port_state.connected if port_state is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes including link duplex."""
+        port_state = self._port_state
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_SYSTEM_PORT),
+            ATTR_SYSTEM_PORT_DUPLEX: (
+                port_state.duplex if port_state is not None else None
+            ),
+        }
 
 
 class _FirewallaAccessPointBinarySensor(FirewallaEntity, BinarySensorEntity):
@@ -715,6 +762,51 @@ class FirewallaAccessPointHealthBinarySensor(_FirewallaAccessPointBinarySensor):
     def extra_state_attributes(self) -> dict[str, object]:
         """Return bounded metadata attributes."""
         return self.build_state_attributes(TRANS_KEY_PURPOSE_AP_HEALTH)
+
+
+class FirewallaAccessPointPortBinarySensor(_FirewallaAccessPointBinarySensor):
+    """Expose physical link connectivity for one AP7 Ethernet port."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_translation_key = TRANS_KEY_ENTITY_BINARY_SENSOR_AP_PORT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str, port: str) -> None:
+        """Initialize one AP Ethernet port binary sensor."""
+        super().__init__(entry, asset_id)
+        self._port = port
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_PORT: port}
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"ap_{asset_id}_port_{port}",
+            suffix=ENTITY_SUFFIX_BINARY_SENSOR,
+        )
+
+    @property
+    def _port_live(self) -> FirewallaAccessPointPortLive | None:
+        """Return the current live port view for this AP port."""
+        live = self._ap_live
+        return live.ports.get(self._port) if live is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Return whether the AP, live data, and port are present."""
+        return super().available and self._port_live is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether this Ethernet port reports connected."""
+        port_live = self._port_live
+        return port_live.connected if port_live is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes including link_state."""
+        port_live = self._port_live
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_AP_PORT),
+            ATTR_AP_PORT_LINK_STATE: (
+                port_live.link_state if port_live is not None else None
+            ),
+        }
 
 
 class FirewallaNetworkBinarySensor(FirewallaEntity, BinarySensorEntity):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Final
 
 from homeassistant.components.sensor import (
@@ -12,6 +12,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     PERCENTAGE,
+    REVOLUTIONS_PER_MINUTE,
     EntityCategory,
     UnitOfDataRate,
     UnitOfInformation,
@@ -28,6 +29,8 @@ from .const import (
     ATTR_ALARM_CATEGORY_COUNTS,
     ATTR_ALARM_CATEGORY_COUNTS_COMPLETE,
     ATTR_ALARM_PENDING_COUNT,
+    ATTR_AP_LOAD_5M,
+    ATTR_AP_LOAD_15M,
     ATTR_INTERNET_QUALITY_PING_LATENCY,
     ATTR_INTERNET_QUALITY_PING_LATENCY_MAX,
     ATTR_INTERNET_QUALITY_PING_LATENCY_MEDIAN,
@@ -68,18 +71,33 @@ from .const import (
     ENTITY_SUFFIX_SENSOR,
     MANUFACTURER,
     TRANS_KEY_ENTITY_SENSOR_ALARM_COUNT,
+    TRANS_KEY_ENTITY_SENSOR_AP_ACTIVE_CONNECTIONS,
     TRANS_KEY_ENTITY_SENSOR_AP_CHANNEL_UTILIZATION,
     TRANS_KEY_ENTITY_SENSOR_AP_CLIENTS,
     TRANS_KEY_ENTITY_SENSOR_AP_CLIENTS_BAND,
     TRANS_KEY_ENTITY_SENSOR_AP_CPU_USAGE,
     TRANS_KEY_ENTITY_SENSOR_AP_FREE_MEMORY,
+    TRANS_KEY_ENTITY_SENSOR_AP_FREE_STORAGE,
     TRANS_KEY_ENTITY_SENSOR_AP_LATENCY,
+    TRANS_KEY_ENTITY_SENSOR_AP_LOAD_AVERAGE,
+    TRANS_KEY_ENTITY_SENSOR_AP_PORT_RX_BYTES,
+    TRANS_KEY_ENTITY_SENSOR_AP_PORT_SPEED,
+    TRANS_KEY_ENTITY_SENSOR_AP_PORT_TX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_AP_RADIO_TEMPERATURE,
+    TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_MAC,
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_SPEED,
     TRANS_KEY_ENTITY_SENSOR_AP_UPTIME,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_RX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_TX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_CLIENTS,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_CPU_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_DISK_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_FAN_SPEED,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_MEMORY_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_ERRORS,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_LINK_DROPS,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_SPEED,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_PACKET_LOSS,
     TRANS_KEY_ENTITY_SENSOR_WAN_SPEED_TEST_DOWNLOAD,
@@ -87,20 +105,36 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_WAN_SPEED_TEST_UPLOAD,
     TRANS_KEY_ENTITY_SENSOR_WATCHED_USER_TODAY_USAGE,
     TRANS_KEY_PURPOSE_ALARM_ACTIVITY,
+    TRANS_KEY_PURPOSE_AP_ACTIVE_CONNECTIONS,
     TRANS_KEY_PURPOSE_AP_CHANNEL_UTILIZATION,
     TRANS_KEY_PURPOSE_AP_CLIENTS,
     TRANS_KEY_PURPOSE_AP_CPU_USAGE,
     TRANS_KEY_PURPOSE_AP_FREE_MEMORY,
+    TRANS_KEY_PURPOSE_AP_FREE_STORAGE,
     TRANS_KEY_PURPOSE_AP_LATENCY,
+    TRANS_KEY_PURPOSE_AP_LOAD_AVERAGE,
+    TRANS_KEY_PURPOSE_AP_PORT_SPEED,
+    TRANS_KEY_PURPOSE_AP_PORT_TRAFFIC,
     TRANS_KEY_PURPOSE_AP_RADIO_TEMPERATURE,
+    TRANS_KEY_PURPOSE_AP_UPLINK_MAC,
     TRANS_KEY_PURPOSE_AP_UPLINK_SPEED,
     TRANS_KEY_PURPOSE_AP_UPTIME,
     TRANS_KEY_PURPOSE_INTERNET_QUALITY,
     TRANS_KEY_PURPOSE_SPEED_TEST,
     TRANS_KEY_PURPOSE_SSID_CLIENTS,
     TRANS_KEY_PURPOSE_SSID_TRAFFIC,
+    TRANS_KEY_PURPOSE_SYSTEM_CPU_USAGE,
+    TRANS_KEY_PURPOSE_SYSTEM_DISK_USAGE,
+    TRANS_KEY_PURPOSE_SYSTEM_FAN_SPEED,
+    TRANS_KEY_PURPOSE_SYSTEM_MEMORY_USAGE,
+    TRANS_KEY_PURPOSE_SYSTEM_PORT_ERRORS,
+    TRANS_KEY_PURPOSE_SYSTEM_PORT_LINK_DROPS,
+    TRANS_KEY_PURPOSE_SYSTEM_PORT_SPEED,
+    TRANS_KEY_PURPOSE_SYSTEM_UPTIME,
     TRANS_KEY_PURPOSE_WATCHED_USER_USAGE,
     TRANS_PLACEHOLDER_BAND,
+    TRANS_PLACEHOLDER_MOUNT,
+    TRANS_PLACEHOLDER_PORT,
     TRANS_PLACEHOLDER_SSID_NAME,
     TRANS_PLACEHOLDER_WAN_NAME,
 )
@@ -109,11 +143,13 @@ from .entity import FirewallaEntity
 from .managers.wireless_manager import (
     FirewallaAccessPoint,
     FirewallaAccessPointLive,
+    FirewallaAccessPointPortLive,
     FirewallaSsidProfile,
 )
 from .models import (
     FirewallaInternetQualitySample,
     FirewallaSpeedTestResult,
+    FirewallaSystemPortState,
     FirewallaWatchedUser,
 )
 from .utils.values import iso_instant
@@ -165,7 +201,11 @@ async def async_setup_entry(
                 FirewallaAccessPointFreeMemorySensor(entry, ap.asset_id),
                 FirewallaAccessPointUptimeSensor(entry, ap.asset_id),
                 FirewallaAccessPointLatencySensor(entry, ap.asset_id),
+                FirewallaAccessPointUplinkMacSensor(entry, ap.asset_id),
                 FirewallaAccessPointUplinkSpeedSensor(entry, ap.asset_id),
+                FirewallaAccessPointActiveConnectionsSensor(entry, ap.asset_id),
+                FirewallaAccessPointLoadAverageSensor(entry, ap.asset_id),
+                FirewallaAccessPointFreeStorageSensor(entry, ap.asset_id),
             )
         )
         if (live := wireless_manager.get_access_point_live(ap.asset_id)) is not None:
@@ -178,6 +218,20 @@ async def async_setup_entry(
                         ),
                         FirewallaAccessPointRadioTemperatureSensor(
                             entry, ap.asset_id, band
+                        ),
+                    )
+                )
+            for port_name in live.ports:
+                ap_entities.extend(
+                    (
+                        FirewallaAccessPointPortSpeedSensor(
+                            entry, ap.asset_id, port_name
+                        ),
+                        FirewallaAccessPointPortTransmittedSensor(
+                            entry, ap.asset_id, port_name
+                        ),
+                        FirewallaAccessPointPortReceivedSensor(
+                            entry, ap.asset_id, port_name
                         ),
                     )
                 )
@@ -200,9 +254,36 @@ async def async_setup_entry(
                     )
                 )
 
+    system_health_entities: list[SensorEntity] = [
+        FirewallaSystemCpuUsageSensor(entry),
+        FirewallaSystemMemoryUsageSensor(entry),
+        FirewallaSystemUptimeSensor(entry),
+    ]
+    system_status = entry.runtime_data.integration_manager.system_status
+    if system_status is not None:
+        if system_status.disk_usage_percent_by_mount:
+            system_health_entities.extend(
+                FirewallaSystemDiskUsageSensor(entry, mount)
+                for mount in system_status.disk_usage_percent_by_mount
+            )
+        if system_status.fan_speed_rpm is not None and system_status.fan_speed_rpm >= 0:
+            system_health_entities.append(FirewallaSystemFanSpeedSensor(entry))
+
+    system_port_entities: list[SensorEntity] = []
+    for port_name in entry.runtime_data.integration_manager.get_system_ports():
+        system_port_entities.extend(
+            (
+                FirewallaSystemPortSpeedSensor(entry, port_name),
+                FirewallaSystemPortLinkDropsSensor(entry, port_name),
+                FirewallaSystemPortErrorsSensor(entry, port_name),
+            )
+        )
+
     async_add_entities(
         [
             FirewallaAlarmCountSensor(entry),
+            *system_health_entities,
+            *system_port_entities,
             *speed_test_entities,
             *ap_entities,
             *ssid_entities,
@@ -249,6 +330,279 @@ class FirewallaAlarmCountSensor(FirewallaEntity, SensorEntity):
                 self.alarm_manager.active_category_counts_complete
             ),
         }
+
+
+def _mount_object_id_slug(mount: str) -> str:
+    """Return a stable unique-ID slug for one filesystem mount point."""
+    if mount == "/":
+        return "root"
+    return mount.strip("/").replace("/", "_")
+
+
+class _FirewallaSystemHealthSensor(FirewallaEntity, SensorEntity):
+    """Shared base for router-level system-health sensors."""
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        *,
+        object_id: str,
+        translation_key: str,
+        purpose_key: str,
+    ) -> None:
+        """Initialize one router system-health sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._purpose_key = purpose_key
+        self._attr_translation_key = translation_key
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=object_id,
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(self._purpose_key)
+
+
+class FirewallaSystemCpuUsageSensor(_FirewallaSystemHealthSensor):
+    """Expose 1-minute average CPU usage percentage for the Firewalla box."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the router CPU usage sensor."""
+        super().__init__(
+            entry,
+            object_id="system_cpu_usage",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_CPU_USAGE,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_CPU_USAGE,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the 1-minute average CPU usage percentage."""
+        system_status = self.system_status
+        return system_status.cpu_usage_1m if system_status is not None else None
+
+
+class FirewallaSystemMemoryUsageSensor(_FirewallaSystemHealthSensor):
+    """Expose memory usage percentage for the Firewalla box."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the router memory usage sensor."""
+        super().__init__(
+            entry,
+            object_id="system_memory_usage",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_MEMORY_USAGE,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_MEMORY_USAGE,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the memory usage percentage."""
+        system_status = self.system_status
+        return system_status.memory_usage_percent if system_status is not None else None
+
+
+class FirewallaSystemUptimeSensor(_FirewallaSystemHealthSensor):
+    """Expose boot timestamp for the Firewalla box."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the router uptime timestamp sensor."""
+        super().__init__(
+            entry,
+            object_id="system_uptime",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_UPTIME,
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the box boot timestamp rounded to the nearest minute."""
+        system_status = self.system_status
+        updated_at = self.coordinator.last_runtime_data_updated_at
+        if (
+            system_status is None
+            or system_status.uptime_seconds is None
+            or system_status.uptime_seconds < 0
+            or updated_at is None
+        ):
+            return None
+        boot_epoch = updated_at.timestamp() - system_status.uptime_seconds
+        if boot_epoch <= 0:
+            return None
+        rounded_epoch = round(boot_epoch / 60) * 60
+        try:
+            return datetime.fromtimestamp(rounded_epoch, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
+
+
+class FirewallaSystemDiskUsageSensor(_FirewallaSystemHealthSensor):
+    """Expose disk usage percentage for one Firewalla box mount point."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, mount: str) -> None:
+        """Initialize one router disk usage sensor."""
+        self._mount = mount
+        super().__init__(
+            entry,
+            object_id=f"system_disk_usage_{_mount_object_id_slug(mount)}",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_DISK_USAGE,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_DISK_USAGE,
+        )
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_MOUNT: mount}
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the disk usage percentage for this mount point."""
+        system_status = self.system_status
+        if system_status is None or system_status.disk_usage_percent_by_mount is None:
+            return None
+        return system_status.disk_usage_percent_by_mount.get(self._mount)
+
+
+class FirewallaSystemFanSpeedSensor(_FirewallaSystemHealthSensor):
+    """Expose cooling fan speed in RPM for the Firewalla box."""
+
+    _attr_native_unit_of_measurement = REVOLUTIONS_PER_MINUTE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the router fan speed sensor."""
+        super().__init__(
+            entry,
+            object_id="system_fan_speed",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_FAN_SPEED,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_FAN_SPEED,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the fan speed in RPM, or None when absent/inactive."""
+        system_status = self.system_status
+        if system_status is None or system_status.fan_speed_rpm is None:
+            return None
+        return system_status.fan_speed_rpm if system_status.fan_speed_rpm >= 0 else None
+
+
+class _FirewallaSystemPortSensor(FirewallaEntity, SensorEntity):
+    """Shared base for router physical Ethernet port sensors."""
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        port: str,
+        *,
+        metric: str,
+        translation_key: str,
+        purpose_key: str,
+    ) -> None:
+        """Initialize one router physical-port sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._port = port
+        self._purpose_key = purpose_key
+        self._attr_translation_key = translation_key
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_PORT: port}
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"port_{port}_{metric}",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def _port_state(self) -> FirewallaSystemPortState | None:
+        """Return the current normalized port state."""
+        return self.integration_manager.get_system_ports().get(self._port)
+
+    @property
+    def available(self) -> bool:
+        """Return whether this physical port is present in nicStates."""
+        return super().available and self._port_state is not None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(self._purpose_key)
+
+
+class FirewallaSystemPortSpeedSensor(_FirewallaSystemPortSensor):
+    """Expose negotiated speed in Mbit/s for one router Ethernet port."""
+
+    _attr_device_class = SensorDeviceClass.DATA_RATE
+    _attr_native_unit_of_measurement = UnitOfDataRate.MEGABITS_PER_SECOND
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, port: str) -> None:
+        """Initialize one router port-speed sensor."""
+        super().__init__(
+            entry,
+            port,
+            metric="speed",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_SPEED,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_PORT_SPEED,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the port speed in Mbit/s, or None when inactive/unknown."""
+        port_state = self._port_state
+        return port_state.speed_mbps if port_state is not None else None
+
+
+class FirewallaSystemPortLinkDropsSensor(_FirewallaSystemPortSensor):
+    """Expose cumulative link-drop count for one router Ethernet port."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, entry: FirewallaConfigEntry, port: str) -> None:
+        """Initialize one router port link-drops sensor."""
+        super().__init__(
+            entry,
+            port,
+            metric="link_drops",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_LINK_DROPS,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_PORT_LINK_DROPS,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return cumulative link drops for this port."""
+        port_state = self._port_state
+        return port_state.link_drops if port_state is not None else None
+
+
+class FirewallaSystemPortErrorsSensor(_FirewallaSystemPortSensor):
+    """Expose cumulative RX/TX/CRC error total for one router Ethernet port."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, entry: FirewallaConfigEntry, port: str) -> None:
+        """Initialize one router port-errors sensor."""
+        super().__init__(
+            entry,
+            port,
+            metric="errors",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_ERRORS,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_PORT_ERRORS,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return summed RX, TX, and CRC errors for this port."""
+        port_state = self._port_state
+        return port_state.errors if port_state is not None else None
 
 
 class FirewallaWanSpeedTestSensor(FirewallaEntity, SensorEntity):
@@ -978,6 +1332,28 @@ class FirewallaAccessPointLatencySensor(_FirewallaAccessPointLiveSensor):
         return live.latency_ms if live is not None else None
 
 
+class FirewallaAccessPointUplinkMacSensor(_FirewallaAccessPointLiveSensor):
+    """Expose the LLDP neighbor MAC on the active uplink for one AP7 access point."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the AP uplink MAC sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="uplink_mac",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_MAC,
+            purpose_key=TRANS_KEY_PURPOSE_AP_UPLINK_MAC,
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the formatted neighbor MAC on the active uplink, or None."""
+        live = self._ap_live
+        return live.uplink_mac if live is not None else None
+
+
 class FirewallaAccessPointUplinkSpeedSensor(_FirewallaAccessPointLiveSensor):
     """Expose connected uplink link speed for one AP7 access point."""
 
@@ -1001,6 +1377,195 @@ class FirewallaAccessPointUplinkSpeedSensor(_FirewallaAccessPointLiveSensor):
         """Return the AP uplink speed in Mbps."""
         live = self._ap_live
         return live.uplink_speed_mbps if live is not None else None
+
+
+class _FirewallaAccessPointPortSensor(_FirewallaAccessPointLiveSensor):
+    """Shared base for per-port AP7 Ethernet sensors."""
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        asset_id: str,
+        port: str,
+        *,
+        metric: str,
+        translation_key: str,
+        purpose_key: str,
+    ) -> None:
+        """Initialize one AP Ethernet port sensor."""
+        self._port = port
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix=f"port_{port}_{metric}",
+            translation_key=translation_key,
+            purpose_key=purpose_key,
+        )
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_PORT: port}
+
+    @property
+    def _port_live(self) -> FirewallaAccessPointPortLive | None:
+        """Return the current live port view for this AP port."""
+        live = self._ap_live
+        return live.ports.get(self._port) if live is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Return whether the AP, live data, and port are present."""
+        return super().available and self._port_live is not None
+
+
+class FirewallaAccessPointPortSpeedSensor(_FirewallaAccessPointPortSensor):
+    """Expose negotiated link speed in Mbit/s for one AP7 Ethernet port."""
+
+    _attr_device_class = SensorDeviceClass.DATA_RATE
+    _attr_native_unit_of_measurement = UnitOfDataRate.MEGABITS_PER_SECOND
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str, port: str) -> None:
+        """Initialize one AP Ethernet port speed sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            port,
+            metric="speed",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_PORT_SPEED,
+            purpose_key=TRANS_KEY_PURPOSE_AP_PORT_SPEED,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the port link speed in Mbit/s, or None when absent."""
+        port_live = self._port_live
+        return port_live.link_speed_mbps if port_live is not None else None
+
+
+class FirewallaAccessPointPortTransmittedSensor(_FirewallaAccessPointPortSensor):
+    """Expose cumulative transmitted bytes for one AP7 Ethernet port."""
+
+    _attr_device_class = SensorDeviceClass.DATA_SIZE
+    _attr_native_unit_of_measurement = UnitOfInformation.BYTES
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str, port: str) -> None:
+        """Initialize one AP Ethernet port transmitted-bytes sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            port,
+            metric="tx_bytes",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_PORT_TX_BYTES,
+            purpose_key=TRANS_KEY_PURPOSE_AP_PORT_TRAFFIC,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return transmitted bytes for this AP Ethernet port."""
+        port_live = self._port_live
+        return port_live.tx_bytes if port_live is not None else None
+
+
+class FirewallaAccessPointPortReceivedSensor(_FirewallaAccessPointPortSensor):
+    """Expose cumulative received bytes for one AP7 Ethernet port."""
+
+    _attr_device_class = SensorDeviceClass.DATA_SIZE
+    _attr_native_unit_of_measurement = UnitOfInformation.BYTES
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str, port: str) -> None:
+        """Initialize one AP Ethernet port received-bytes sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            port,
+            metric="rx_bytes",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_PORT_RX_BYTES,
+            purpose_key=TRANS_KEY_PURPOSE_AP_PORT_TRAFFIC,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return received bytes for this AP Ethernet port."""
+        port_live = self._port_live
+        return port_live.rx_bytes if port_live is not None else None
+
+
+class FirewallaAccessPointActiveConnectionsSensor(_FirewallaAccessPointLiveSensor):
+    """Expose active hardware-offloaded connection count for one AP7 access point."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the AP active connections sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="active_connections",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_ACTIVE_CONNECTIONS,
+            purpose_key=TRANS_KEY_PURPOSE_AP_ACTIVE_CONNECTIONS,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return active connection count from ecmConnCount."""
+        live = self._ap_live
+        return live.ecm_conn_count if live is not None else None
+
+
+class FirewallaAccessPointLoadAverageSensor(_FirewallaAccessPointLiveSensor):
+    """Expose 1-minute load average for one AP7 access point."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the AP load average sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="load_average",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_LOAD_AVERAGE,
+            purpose_key=TRANS_KEY_PURPOSE_AP_LOAD_AVERAGE,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the 1-minute load average."""
+        live = self._ap_live
+        return live.load_1m if live is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes including 5m and 15m load averages."""
+        live = self._ap_live
+        return {
+            **self.build_state_attributes(self._purpose_key),
+            ATTR_AP_LOAD_5M: live.load_5m if live is not None else None,
+            ATTR_AP_LOAD_15M: live.load_15m if live is not None else None,
+        }
+
+
+class FirewallaAccessPointFreeStorageSensor(_FirewallaAccessPointLiveSensor):
+    """Expose free overlayfs storage percentage for one AP7 access point."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the AP free storage sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="free_storage",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_FREE_STORAGE,
+            purpose_key=TRANS_KEY_PURPOSE_AP_FREE_STORAGE,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return free storage percentage from freeOverlayfs."""
+        live = self._ap_live
+        return live.free_storage_percent if live is not None else None
 
 
 class _FirewallaSsidSensor(FirewallaEntity, SensorEntity):

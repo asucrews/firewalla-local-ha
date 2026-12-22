@@ -30,6 +30,30 @@
       "system_status": {
         "default": "mdi:router-network"
       },
+      "system_cpu_usage": {
+        "default": "mdi:cpu-64-bit"
+      },
+      "system_memory_usage": {
+        "default": "mdi:memory"
+      },
+      "system_uptime": {
+        "default": "mdi:clock-outline"
+      },
+      "system_disk_usage": {
+        "default": "mdi:harddisk"
+      },
+      "system_fan_speed": {
+        "default": "mdi:fan"
+      },
+      "system_port_speed": {
+        "default": "mdi:ethernet"
+      },
+      "system_port_link_drops": {
+        "default": "mdi:ethernet-cable-off"
+      },
+      "system_port_errors": {
+        "default": "mdi:alert-circle-outline"
+      },
       "ap_clients": {
         "default": "mdi:account-multiple"
       },
@@ -54,8 +78,29 @@
       "ap_latency": {
         "default": "mdi:timer-outline"
       },
+      "ap_uplink_mac": {
+        "default": "mdi:ethernet"
+      },
       "ap_uplink_speed": {
         "default": "mdi:ethernet"
+      },
+      "ap_port_speed": {
+        "default": "mdi:ethernet"
+      },
+      "ap_port_tx_bytes": {
+        "default": "mdi:swap-vertical"
+      },
+      "ap_port_rx_bytes": {
+        "default": "mdi:swap-vertical"
+      },
+      "ap_active_connections": {
+        "default": "mdi:lan-connect"
+      },
+      "ap_load_average": {
+        "default": "mdi:gauge"
+      },
+      "ap_free_storage": {
+        "default": "mdi:harddisk"
       },
       "ssid_clients": {
         "default": "mdi:account-multiple"
