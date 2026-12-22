@@ -6,7 +6,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -242,26 +242,47 @@ async def async_setup_entry(
             for profile in entry.runtime_data.wireless_manager.get_ssid_profiles()
         ]
 
-    ap_entities: list[BinarySensorEntity] = []
+    integration_manager = entry.runtime_data.integration_manager
     wireless_manager = entry.runtime_data.wireless_manager
+    added_system_ports: set[str] = set()
+    added_ap_ports: set[tuple[str, str]] = set()
+
+    def _collect_new_system_port_binary_sensors() -> list[BinarySensorEntity]:
+        new_entities: list[BinarySensorEntity] = []
+        for port_name in integration_manager.get_system_ports():
+            if port_name in added_system_ports:
+                continue
+            added_system_ports.add(port_name)
+            new_entities.append(FirewallaSystemPortBinarySensor(entry, port_name))
+        return new_entities
+
+    def _collect_new_ap_port_binary_sensors() -> list[BinarySensorEntity]:
+        new_entities: list[BinarySensorEntity] = []
+        for ap in wireless_manager.get_access_points():
+            if not wireless_manager.is_access_point(ap.asset_id):
+                continue
+            if (live := wireless_manager.get_access_point_live(ap.asset_id)) is None:
+                continue
+            for port_name in live.ports:
+                key = (ap.asset_id, port_name)
+                if key in added_ap_ports:
+                    continue
+                added_ap_ports.add(key)
+                new_entities.append(
+                    FirewallaAccessPointPortBinarySensor(entry, ap.asset_id, port_name)
+                )
+        return new_entities
+
+    ap_entities: list[BinarySensorEntity] = []
     for ap in wireless_manager.get_access_points():
         ap_entities.append(FirewallaAccessPointStatusBinarySensor(entry, ap.asset_id))
         if wireless_manager.is_access_point(ap.asset_id):
             ap_entities.append(
                 FirewallaAccessPointHealthBinarySensor(entry, ap.asset_id)
             )
-            if (
-                live := wireless_manager.get_access_point_live(ap.asset_id)
-            ) is not None:
-                ap_entities.extend(
-                    FirewallaAccessPointPortBinarySensor(entry, ap.asset_id, port_name)
-                    for port_name in live.ports
-                )
+    ap_entities.extend(_collect_new_ap_port_binary_sensors())
 
-    system_port_entities = [
-        FirewallaSystemPortBinarySensor(entry, port_name)
-        for port_name in entry.runtime_data.integration_manager.get_system_ports()
-    ]
+    system_port_entities = _collect_new_system_port_binary_sensors()
 
     async_add_entities(
         [
@@ -279,6 +300,21 @@ async def async_setup_entry(
                 )
             ],
         ]
+    )
+
+    @callback
+    def _async_add_dynamic_binary_sensors() -> None:
+        new_entities: list[BinarySensorEntity] = [
+            *_collect_new_system_port_binary_sensors(),
+            *_collect_new_ap_port_binary_sensors(),
+        ]
+        if new_entities:
+            async_add_entities(new_entities)
+
+    entry.async_on_unload(
+        entry.runtime_data.coordinator.async_add_listener(
+            _async_add_dynamic_binary_sensors
+        )
     )
 
 

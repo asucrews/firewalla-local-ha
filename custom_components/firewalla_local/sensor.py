@@ -19,7 +19,7 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -251,8 +251,67 @@ async def async_setup_entry(
             )
         )
 
-    ap_entities: list[SensorEntity] = []
+    integration_manager = entry.runtime_data.integration_manager
     wireless_manager = entry.runtime_data.wireless_manager
+
+    added_disk_mounts: set[str] = set()
+    added_system_ports: set[str] = set()
+    added_ap_ports: set[tuple[str, str]] = set()
+
+    def _collect_new_disk_mount_sensors() -> list[SensorEntity]:
+        new_entities: list[SensorEntity] = []
+        system_status = integration_manager.system_status
+        if system_status is not None and system_status.disk_usage_percent_by_mount:
+            for mount in system_status.disk_usage_percent_by_mount:
+                if mount in added_disk_mounts:
+                    continue
+                added_disk_mounts.add(mount)
+                new_entities.append(FirewallaSystemDiskUsageSensor(entry, mount))
+        return new_entities
+
+    def _collect_new_system_port_sensors() -> list[SensorEntity]:
+        new_entities: list[SensorEntity] = []
+        for port_name in integration_manager.get_system_ports():
+            if port_name in added_system_ports:
+                continue
+            added_system_ports.add(port_name)
+            new_entities.extend(
+                (
+                    FirewallaSystemPortSpeedSensor(entry, port_name),
+                    FirewallaSystemPortLinkDropsSensor(entry, port_name),
+                    FirewallaSystemPortErrorsSensor(entry, port_name),
+                )
+            )
+        return new_entities
+
+    def _collect_new_ap_port_sensors() -> list[SensorEntity]:
+        new_entities: list[SensorEntity] = []
+        for ap in wireless_manager.get_access_points():
+            if not wireless_manager.is_access_point(ap.asset_id):
+                continue
+            if (live := wireless_manager.get_access_point_live(ap.asset_id)) is None:
+                continue
+            for port_name in live.ports:
+                key = (ap.asset_id, port_name)
+                if key in added_ap_ports:
+                    continue
+                added_ap_ports.add(key)
+                new_entities.extend(
+                    (
+                        FirewallaAccessPointPortSpeedSensor(
+                            entry, ap.asset_id, port_name
+                        ),
+                        FirewallaAccessPointPortTransmittedSensor(
+                            entry, ap.asset_id, port_name
+                        ),
+                        FirewallaAccessPointPortReceivedSensor(
+                            entry, ap.asset_id, port_name
+                        ),
+                    )
+                )
+        return new_entities
+
+    ap_entities: list[SensorEntity] = []
     for ap in wireless_manager.get_access_points():
         if not wireless_manager.is_access_point(ap.asset_id):
             continue
@@ -285,20 +344,7 @@ async def async_setup_entry(
                         ),
                     )
                 )
-            for port_name in live.ports:
-                ap_entities.extend(
-                    (
-                        FirewallaAccessPointPortSpeedSensor(
-                            entry, ap.asset_id, port_name
-                        ),
-                        FirewallaAccessPointPortTransmittedSensor(
-                            entry, ap.asset_id, port_name
-                        ),
-                        FirewallaAccessPointPortReceivedSensor(
-                            entry, ap.asset_id, port_name
-                        ),
-                    )
-                )
+    ap_entities.extend(_collect_new_ap_port_sensors())
 
     ssid_entities: list[SensorEntity] = []
     if get_enabled_ssid_entities(entry.options):
@@ -322,26 +368,17 @@ async def async_setup_entry(
         FirewallaSystemCpuUsageSensor(entry),
         FirewallaSystemMemoryUsageSensor(entry),
         FirewallaSystemUptimeSensor(entry),
+        *_collect_new_disk_mount_sensors(),
     ]
-    system_status = entry.runtime_data.integration_manager.system_status
-    if system_status is not None:
-        if system_status.disk_usage_percent_by_mount:
-            system_health_entities.extend(
-                FirewallaSystemDiskUsageSensor(entry, mount)
-                for mount in system_status.disk_usage_percent_by_mount
-            )
-        if system_status.fan_speed_rpm is not None and system_status.fan_speed_rpm >= 0:
-            system_health_entities.append(FirewallaSystemFanSpeedSensor(entry))
+    system_status = integration_manager.system_status
+    if (
+        system_status is not None
+        and system_status.fan_speed_rpm is not None
+        and system_status.fan_speed_rpm >= 0
+    ):
+        system_health_entities.append(FirewallaSystemFanSpeedSensor(entry))
 
-    system_port_entities: list[SensorEntity] = []
-    for port_name in entry.runtime_data.integration_manager.get_system_ports():
-        system_port_entities.extend(
-            (
-                FirewallaSystemPortSpeedSensor(entry, port_name),
-                FirewallaSystemPortLinkDropsSensor(entry, port_name),
-                FirewallaSystemPortErrorsSensor(entry, port_name),
-            )
-        )
+    system_port_entities = _collect_new_system_port_sensors()
 
     async_add_entities(
         [
@@ -367,6 +404,20 @@ async def async_setup_entry(
                 )
             ],
         ]
+    )
+
+    @callback
+    def _async_add_dynamic_sensors() -> None:
+        new_entities: list[SensorEntity] = [
+            *_collect_new_disk_mount_sensors(),
+            *_collect_new_system_port_sensors(),
+            *_collect_new_ap_port_sensors(),
+        ]
+        if new_entities:
+            async_add_entities(new_entities)
+
+    entry.async_on_unload(
+        entry.runtime_data.coordinator.async_add_listener(_async_add_dynamic_sensors)
     )
 
 

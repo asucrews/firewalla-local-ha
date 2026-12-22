@@ -4016,3 +4016,205 @@ async def test_gold_port_errors_none_when_any_counter_missing_or_invalid(
             ).state
             == STATE_UNKNOWN
         )
+
+
+async def test_dynamic_add_mounts_gold_ports_and_ap_ports_without_duplicates(
+    hass: HomeAssistant,
+) -> None:
+    """Test D7: mounts, Gold ports, and AP ports add on refresh without duplicates."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-d7",
+        title="Firewalla D7",
+        data={
+            CONF_LICENSE: "license-d7",
+            CONF_HOST: "192.0.2.22",
+            CONF_GID: "gid-d7",
+            CONF_EID: "eid-d7",
+            CONF_AID: "aid-d7",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    def _payload(*, extra: bool) -> dict[str, object]:
+        disk_info: list[dict[str, object]] = [{"mount": "/", "capacity": 0.30}]
+        nic_states: dict[str, object] = {
+            "eth0": {
+                "carrier": "1",
+                "speed": "1000",
+                "rxError": 0,
+                "txError": 0,
+                "crcError": 0,
+            }
+        }
+        ap_eths: dict[str, object] = {
+            "eth0": {
+                "connected": True,
+                "linkSpeed": 2500,
+                "txBytes": 100,
+                "rxBytes": 200,
+            }
+        }
+        if extra:
+            disk_info.append({"mount": "/data", "capacity": 0.42})
+            nic_states["eth1"] = {
+                "carrier": "1",
+                "speed": "2500",
+                "rxError": 1,
+                "txError": 2,
+                "crcError": 0,
+            }
+            ap_eths["eth1"] = {
+                "connected": True,
+                "linkSpeed": 1000,
+                "txBytes": 300,
+                "rxBytes": 400,
+            }
+        return {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "sysMetrics": {"diskInfo": disk_info},
+            "nicStates": nic_states,
+            "networkConfig": {
+                "apc": {
+                    "assets": {
+                        "02:00:00:00:01:01": {
+                            "model": "fwap-D",
+                            "sysConfig": {"name": "Lab AP"},
+                        }
+                    }
+                }
+            },
+            "assets": {
+                "02:00:00:00:01:01": {
+                    "eths": ap_eths,
+                }
+            },
+        }
+
+    payload_initial = _payload(extra=False)
+    payload_expanded = _payload(extra=True)
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(
+            side_effect=[
+                payload_initial,
+                payload_expanded,
+                payload_expanded,
+                payload_initial,
+                payload_expanded,
+                payload_expanded,
+            ]
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+        # Initial: only /, eth0, and AP eth0 exist.
+        assert (
+            registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_system_disk_usage_data_sensor"
+            )
+            is None
+        )
+        assert (
+            registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_port_eth1_speed_sensor"
+            )
+            is None
+        )
+        assert (
+            registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, f"{entry.entry_id}_port_eth1_binary_sensor"
+            )
+            is None
+        )
+        assert (
+            registry.async_get_entity_id(
+                "sensor",
+                DOMAIN,
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_speed_sensor",
+            )
+            is None
+        )
+        assert (
+            registry.async_get_entity_id(
+                "binary_sensor",
+                DOMAIN,
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_binary_sensor",
+            )
+            is None
+        )
+
+        # Refresh 2: /data, Gold eth1, and AP eth1 appear without reload.
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        expected_new_uids = [
+            ("sensor", f"{entry.entry_id}_system_disk_usage_data_sensor", "42"),
+            ("sensor", f"{entry.entry_id}_port_eth1_speed_sensor", "2500"),
+            ("sensor", f"{entry.entry_id}_port_eth1_errors_sensor", "3"),
+            ("binary_sensor", f"{entry.entry_id}_port_eth1_binary_sensor", STATE_ON),
+            (
+                "sensor",
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_speed_sensor",
+                "1000",
+            ),
+            (
+                "sensor",
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_tx_bytes_sensor",
+                "300",
+            ),
+            (
+                "sensor",
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_rx_bytes_sensor",
+                "400",
+            ),
+            (
+                "binary_sensor",
+                f"{entry.entry_id}_ap_02:00:00:00:01:01_port_eth1_binary_sensor",
+                STATE_ON,
+            ),
+        ]
+        for domain, uid, expected_state in expected_new_uids:
+            entity_id = registry.async_get_entity_id(domain, DOMAIN, uid)
+            assert entity_id is not None, f"missing {uid}"
+            state = hass.states.get(entity_id)
+            assert state is not None
+            assert state.state == expected_state
+
+        count_after_add = len(
+            er.async_entries_for_config_entry(registry, entry.entry_id)
+        )
+
+        # Refresh 3 (steady) + Refresh 4 (gone) + Refresh 5 (back) -> never duplicates.
+        for _ in range(3):
+            await entry.runtime_data.coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert (
+                len(er.async_entries_for_config_entry(registry, entry.entry_id))
+                == count_after_add
+            )
+
+        # Reload (Refresh 6) -> still no duplicates and states remain populated.
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert (
+            len(er.async_entries_for_config_entry(registry, entry.entry_id))
+            == count_after_add
+        )
+        for domain, uid, expected_state in expected_new_uids:
+            entity_id = registry.async_get_entity_id(domain, DOMAIN, uid)
+            assert entity_id is not None
+            state = hass.states.get(entity_id)
+            assert state is not None and state.state == expected_state
+
+        # Unload removes coordinator listeners.
+        coordinator = entry.runtime_data.coordinator
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert not coordinator._listeners
