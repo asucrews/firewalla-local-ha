@@ -13,7 +13,10 @@ from typing import TYPE_CHECKING, Final
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_registry import RegistryEntryDisabler
+from homeassistant.helpers.entity_registry import (
+    RegistryEntryDisabler,
+    RegistryEntryHider,
+)
 
 from ..api.exceptions import FirewallaApiError
 from ..const import (
@@ -2582,6 +2585,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                     via_device_id=router_device.id,
                 )
 
+        entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
+        tracked_client_prefix = f"{entry_key}_tracked_client_"
         for device in dr.async_entries_for_config_entry(
             device_registry, self.entry.entry_id
         ):
@@ -2591,11 +2596,11 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 identifier in expected_identifiers for identifier in device.identifiers
             ):
                 continue
-            if any(
+            # Only prune tracked-client devices owned by this entry; leave APs
+            # and any foreign devices linked via ScannerEntity untouched.
+            if not any(
                 identifier[0] == DOMAIN
-                and identifier[1].startswith(
-                    f"{self.entry.unique_id or self.entry.data[CONF_LICENSE]}_ap_"
-                )
+                and identifier[1].startswith(tracked_client_prefix)
                 for identifier in device.identifiers
             ):
                 continue
@@ -2692,6 +2697,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         # cross-family removal. If a new device family is added, both
         # prune loops (here and in async_reconcile_tracked_client_devices)
         # must be updated to skip it.
+        entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
+        ap_prefix = f"{entry_key}_ap_"
         for device in dr.async_entries_for_config_entry(
             device_registry, self.entry.entry_id
         ):
@@ -2701,11 +2708,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 identifier in expected_identifiers for identifier in device.identifiers
             ):
                 continue
-            entry_key = self.entry.unique_id or self.entry.data[CONF_LICENSE]
-            tracked_client_prefix = f"{entry_key}_tracked_client_"
-            if any(
-                identifier[0] == DOMAIN
-                and identifier[1].startswith(tracked_client_prefix)
+            if not any(
+                identifier[0] == DOMAIN and identifier[1].startswith(ap_prefix)
                 for identifier in device.identifiers
             ):
                 continue
@@ -2748,9 +2752,13 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             entity_registry.async_remove(entity_entry.entity_id)
 
     async def async_reconcile_device_tracker_entities(
-        self, selected_macs: tuple[str, ...]
+        self,
+        selected_macs: tuple[str, ...],
+        *,
+        wifi_client_trackers_enabled: bool = False,
+        known_host_macs: frozenset[str] = frozenset(),
     ) -> None:
-        """Remove stale and re-enable integration-disabled tracker entities."""
+        """Reconcile picked and automatic Wi-Fi device tracker registry entries."""
         entity_registry = er.async_get(self.coordinator.hass)
         expected_unique_ids = {
             self.build_entity_unique_id(
@@ -2759,6 +2767,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             )
             for mac in selected_macs
         }
+        prefix = f"{self.entry.entry_id}_"
+        suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
 
         for entity_entry in er.async_entries_for_config_entry(
             entity_registry,
@@ -2769,13 +2779,26 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 or entity_entry.platform != DOMAIN
             ):
                 continue
-            if not entity_entry.unique_id.endswith(f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"):
+            if not entity_entry.unique_id.endswith(suffix):
                 continue
             if entity_entry.unique_id in expected_unique_ids:
                 if entity_entry.disabled_by == RegistryEntryDisabler.INTEGRATION:
                     entity_registry.async_update_entity(
                         entity_entry.entity_id, disabled_by=None
                     )
+                if entity_entry.hidden_by == RegistryEntryHider.INTEGRATION:
+                    entity_registry.async_update_entity(
+                        entity_entry.entity_id, hidden_by=None
+                    )
+                continue
+
+            entry_mac = (
+                entity_entry.unique_id[len(prefix) : -len(suffix)]
+                if entity_entry.unique_id.startswith(prefix)
+                else ""
+            )
+            formatted_mac = dr.format_mac(entry_mac) if entry_mac else ""
+            if wifi_client_trackers_enabled and formatted_mac in known_host_macs:
                 continue
 
             entity_registry.async_remove(entity_entry.entity_id)

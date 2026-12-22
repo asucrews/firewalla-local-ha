@@ -200,6 +200,12 @@ ATTR_ACTIVITY_REFERENCE_AT: Final = "activity_reference_at"
 ATTR_ACTIVITY_REFERENCE_AT_TIMESTAMP: Final = "activity_reference_at_timestamp"
 ATTR_ONLINE_WINDOW_SECONDS: Final = "online_window_seconds"
 ATTR_DEVICE_TRACKER_AWAY_WINDOW_SECONDS: Final = "away_window_seconds"
+ATTR_DEVICE_TRACKER_AP_MAC: Final = "ap_mac"
+ATTR_DEVICE_TRACKER_BSSID: Final = "bssid"
+ATTR_DEVICE_TRACKER_ACCESS_POINT: Final = "access_point"
+ATTR_DEVICE_TRACKER_SSID: Final = "ssid"
+ATTR_DEVICE_TRACKER_BAND: Final = "band"
+ATTR_DEVICE_TRACKER_IS_WIRED: Final = "is_wired"
 ATTR_WATCHED_DEVICE_CONNECTION_TYPE: Final = "connection_type"
 ATTR_WATCHED_DEVICE_HOST_GROUP: Final = "host_group"
 ATTR_WATCHED_DEVICE_HOST_NAME: Final = "host_name"
@@ -483,10 +489,12 @@ CONF_WATCHED_DEVICES: Final = "watched_devices"
 CONF_WATCHED_USERS: Final = "watched_users"
 CONF_ENABLE_NETWORK_ENTITIES: Final = "enable_network_entities"
 CONF_ENABLE_SSID_ENTITIES: Final = "enable_ssid_entities"
+CONF_WIFI_CLIENT_TRACKERS: Final = "wifi_client_trackers"
 CONF_LLM_TOOL_MODE: Final = "llm_tool_mode"
 
 DEFAULT_ENABLE_NETWORK_ENTITIES = True
 DEFAULT_ENABLE_SSID_ENTITIES = True
+DEFAULT_WIFI_CLIENT_TRACKERS = True
 
 APP_API_BASE: Final = "https://firewalla.encipher.io/app/api/v2"
 APP_GROUP_ENDPOINT_CANDIDATES: Final = (

@@ -10,10 +10,19 @@ from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity_registry import RegistryEntryDisabler
+from homeassistant.helpers.entity_registry import (
+    RegistryEntryDisabler,
+    RegistryEntryHider,
+)
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.firewalla_local.const import (
+    ATTR_DEVICE_TRACKER_ACCESS_POINT,
+    ATTR_DEVICE_TRACKER_AP_MAC,
+    ATTR_DEVICE_TRACKER_BAND,
+    ATTR_DEVICE_TRACKER_BSSID,
+    ATTR_DEVICE_TRACKER_IS_WIRED,
+    ATTR_DEVICE_TRACKER_SSID,
     ATTR_INTEGRATION,
     ATTR_PURPOSE,
     ATTR_WATCHED_DEVICE_CONNECTION_TYPE,
@@ -30,6 +39,7 @@ from custom_components.firewalla_local.const import (
     CONF_HOST,
     CONF_LICENSE,
     CONF_SYMMETRIC_KEY,
+    CONF_WIFI_CLIENT_TRACKERS,
     DOMAIN,
     TRANS_KEY_PURPOSE_DEVICE_TRACKER_PRESENCE,
 )
@@ -653,3 +663,478 @@ async def test_device_tracker_reenables_integration_disabled_entity(
     tracker_entry = _device_tracker_registry_entry(hass, entry.entry_id)
     assert tracker_entry.disabled_by is None
     assert tracker_entry.entity_id.startswith("device_tracker.")
+
+
+async def test_wifi_client_trackers_creation_dedupe_attributes_and_state(
+    hass: HomeAssistant,
+) -> None:
+    """Test D3 auto Wi-Fi trackers: defaults, dedupe, attributes, on/off Wi-Fi."""
+    # Pre-existing device in another integration owning MAC 02:00:00:00:AA:02.
+    foreign_entry = MockConfigEntry(domain="esphome", unique_id="foreign-client")
+    foreign_entry.add_to_hass(hass)
+    device_registry = dr.async_get(hass)
+    foreign_device = device_registry.async_get_or_create(
+        config_entry_id=foreign_entry.entry_id,
+        identifiers={("esphome", "phone-2")},
+        connections={(dr.CONNECTION_NETWORK_MAC, "02:00:00:00:aa:02")},
+        name="Foreign Phone",
+    )
+
+    # Old entry with wifi_client_trackers absent -> defaults ON.
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:01"],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    host_picked = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:01",
+        host_name="Picked Phone",
+        dns_hostname="picked-phone",
+        ip_address="192.0.2.11",
+        group_name=None,
+        network_name="LAN",
+        connection_type="phone",
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    host_auto_attached = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:02",
+        host_name="Auto Phone",
+        dns_hostname="auto-phone",
+        ip_address="192.0.2.12",
+        group_name=None,
+        network_name="LAN",
+        connection_type="phone",
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    host_auto_standalone = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:03",
+        host_name="Tablet",
+        dns_hostname="tablet",
+        ip_address="192.0.2.13",
+        group_name=None,
+        network_name="LAN",
+        connection_type="tablet",
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    host_unmatched = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:04",
+        host_name="Guest Device",
+        ip_address="192.0.2.14",
+        group_name=None,
+        network_name="LAN",
+        connection_type=None,
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+
+    payload_wifi_on: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    }
+                }
+            }
+        },
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:01",
+                "staInfo": {
+                    "assetUID": "02:00:00:00:01:01",
+                    "bssid": "02:00:00:00:01:12",
+                    "ssid": "StudioWifi",
+                    "band": "6g",
+                },
+            },
+            {
+                "mac": "02:00:00:00:AA:02",
+                "staInfo": {
+                    "assetUID": "02:00:00:00:01:01",
+                    "bssid": "02:00:00:00:01:11",
+                    "ssid": "StudioWifi",
+                    "band": "5g",
+                },
+            },
+            {
+                "mac": "02:00:00:00:AA:03",
+                "staInfo": {
+                    "assetUID": "02:00:00:00:01:01",
+                    "bssid": "02-00-00-00-01-10",
+                    "ssid": "IoTWifi",
+                    "band": "2g",
+                },
+            },
+            {
+                "mac": "02:00:00:00:AA:04",
+                "staInfo": {
+                    "assetUID": "02:00:00:00:99:99",
+                    "bssid": "02:00:00:00:99:01",
+                    "ssid": "Other",
+                    "band": "5g",
+                },
+            },
+        ],
+    }
+    payload_wifi_off: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": payload_wifi_on["networkConfig"],
+        "hosts": [
+            {"mac": "02:00:00:00:AA:01"},
+            {"mac": "02:00:00:00:AA:02"},
+            {"mac": "02:00:00:00:AA:03"},
+        ],
+    }
+
+    snapshot = _snapshot_with_hosts(
+        host_picked, host_auto_attached, host_auto_standalone, host_unmatched
+    )
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(side_effect=[payload_wifi_on, payload_wifi_off]),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=snapshot,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        entity_registry = er.async_get(hass)
+        tracker_entries = [
+            e
+            for e in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+            if e.domain == "device_tracker"
+        ]
+        # Exactly 3 trackers: 1 picked (AA:01) + 2 auto (AA:02, AA:03); AA:04 unmatched.
+        assert len(tracker_entries) == 3
+
+        picked_entry = entity_registry.async_get(
+            entity_registry.async_get_entity_id(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_02:00:00:00:AA:01_device_tracker",
+            )
+        )
+        auto_attached_entry = entity_registry.async_get(
+            entity_registry.async_get_entity_id(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_02:00:00:00:AA:02_device_tracker",
+            )
+        )
+        auto_standalone_entry = entity_registry.async_get(
+            entity_registry.async_get_entity_id(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_02:00:00:00:AA:03_device_tracker",
+            )
+        )
+        assert picked_entry is not None
+        assert auto_attached_entry is not None
+        assert auto_standalone_entry is not None
+
+        # Picked: visible + enabled + tracked-client device.
+        assert picked_entry.hidden_by is None
+        assert picked_entry.disabled_by is None
+        assert _tracked_client_device(hass, entry, "02:00:00:00:AA:01") is not None
+
+        # Auto: hidden + enabled + NO tracked-client device;
+        # AA:02 attached to foreign device.
+        assert auto_attached_entry.hidden_by == RegistryEntryHider.INTEGRATION
+        assert auto_attached_entry.disabled_by is None
+        assert auto_attached_entry.device_id == foreign_device.id
+        assert _tracked_client_device(hass, entry, "02:00:00:00:AA:02") is None
+
+        assert auto_standalone_entry.hidden_by == RegistryEntryHider.INTEGRATION
+        assert auto_standalone_entry.disabled_by is None
+        assert auto_standalone_entry.device_id is None
+        assert _tracked_client_device(hass, entry, "02:00:00:00:AA:03") is None
+
+        # States & Wi-Fi attributes while on Wi-Fi.
+        picked_state = hass.states.get(picked_entry.entity_id)
+        auto_state = hass.states.get(auto_standalone_entry.entity_id)
+        assert picked_state is not None and picked_state.state == STATE_HOME
+        assert (
+            picked_state.attributes[ATTR_DEVICE_TRACKER_AP_MAC] == "02:00:00:00:01:01"
+        )
+        assert picked_state.attributes[ATTR_DEVICE_TRACKER_BSSID] == "02:00:00:00:01:12"
+        assert picked_state.attributes[ATTR_DEVICE_TRACKER_ACCESS_POINT] == "Lab AP"
+        assert picked_state.attributes[ATTR_DEVICE_TRACKER_SSID] == "StudioWifi"
+        assert picked_state.attributes[ATTR_DEVICE_TRACKER_BAND] == "6g"
+        assert picked_state.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is False
+
+        assert auto_state is not None and auto_state.state == STATE_HOME
+        assert auto_state.attributes["mac"] == "02:00:00:00:aa:03"
+        assert auto_state.attributes["ip"] == "192.0.2.13"
+        assert auto_state.attributes["host_name"] == "Tablet"
+        assert auto_state.attributes[ATTR_DEVICE_TRACKER_AP_MAC] == "02:00:00:00:01:01"
+        assert auto_state.attributes[ATTR_DEVICE_TRACKER_BSSID] == "02:00:00:00:01:10"
+        assert auto_state.attributes[ATTR_DEVICE_TRACKER_ACCESS_POINT] == "Lab AP"
+        assert auto_state.attributes[ATTR_DEVICE_TRACKER_SSID] == "IoTWifi"
+        assert auto_state.attributes[ATTR_DEVICE_TRACKER_BAND] == "2g"
+        assert auto_state.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is False
+
+        # Refresh: hosts leave Wi-Fi. Picked stays home (away window); auto -> not_home;
+        # Wi-Fi attributes are ABSENT (not None); foreign device link survives refresh.
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        picked_after = hass.states.get(picked_entry.entity_id)
+        auto_after = hass.states.get(auto_standalone_entry.entity_id)
+        assert picked_after is not None and picked_after.state == STATE_HOME
+        assert auto_after is not None and auto_after.state == STATE_NOT_HOME
+        for state_after in (picked_after, auto_after):
+            for key in (
+                ATTR_DEVICE_TRACKER_AP_MAC,
+                ATTR_DEVICE_TRACKER_BSSID,
+                ATTR_DEVICE_TRACKER_ACCESS_POINT,
+                ATTR_DEVICE_TRACKER_SSID,
+                ATTR_DEVICE_TRACKER_BAND,
+                ATTR_DEVICE_TRACKER_IS_WIRED,
+            ):
+                assert key not in state_after.attributes
+
+        reloaded_auto_attached = entity_registry.async_get(
+            auto_attached_entry.entity_id
+        )
+        assert reloaded_auto_attached is not None
+        assert reloaded_auto_attached.device_id == foreign_device.id
+
+
+async def test_wifi_client_trackers_dynamic_add_and_reconcile_rules(
+    hass: HomeAssistant,
+) -> None:
+    """Test D3 dynamic add on refresh, stale cleanup, and option-off removal."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:01"],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    host_picked = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:01",
+        host_name="Picked Phone",
+        ip_address="192.0.2.11",
+        group_name=None,
+        network_name=None,
+        connection_type=None,
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    host_initial = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:02",
+        host_name="Initial Wifi",
+        ip_address="192.0.2.12",
+        group_name=None,
+        network_name=None,
+        connection_type=None,
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    host_dynamic = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:03",
+        host_name="Dynamic Wifi",
+        ip_address="192.0.2.13",
+        group_name=None,
+        network_name=None,
+        connection_type=None,
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+
+    payload_1: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    }
+                }
+            }
+        },
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:02",
+                "staInfo": {"assetUID": "02:00:00:00:01:01", "ssid": "StudioWifi"},
+            }
+        ],
+    }
+    payload_2: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": payload_1["networkConfig"],
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:02",
+                "staInfo": {"assetUID": "02:00:00:00:01:01", "ssid": "StudioWifi"},
+            },
+            {
+                "mac": "02:00:00:00:AA:03",
+                "staInfo": {"assetUID": "02:00:00:00:01:01", "ssid": "StudioWifi"},
+            },
+        ],
+    }
+    # Reload payload: AA:02 is still in hosts (off Wi-Fi), AA:03 is gone from hosts.
+    payload_3: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": payload_1["networkConfig"],
+        "hosts": [{"mac": "02:00:00:00:AA:02"}],
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(side_effect=[payload_1, payload_2, payload_3, payload_3]),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            side_effect=[
+                _snapshot_with_hosts(host_picked, host_initial),
+                _snapshot_with_hosts(host_picked, host_initial, host_dynamic),
+                _snapshot_with_hosts(host_initial),
+                _snapshot_with_hosts(host_initial),
+            ],
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+        assert (
+            registry.async_get_entity_id(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_02:00:00:00:AA:03_device_tracker",
+            )
+            is None
+        )
+
+        # Refresh adds AA:03 dynamically without reload.
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        dynamic_entity_id = registry.async_get_entity_id(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_02:00:00:00:AA:03_device_tracker",
+        )
+        assert dynamic_entity_id is not None
+        dynamic_state = hass.states.get(dynamic_entity_id)
+        assert dynamic_state is not None and dynamic_state.state == STATE_HOME
+
+        # Reload with AA:02 still in hosts (off Wi-Fi) and AA:03 gone from hosts,
+        # and picked AA:01 missing from hosts.
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+        # AA:01 (picked) kept; AA:02 (auto, in hosts) kept and not_home; AA:03 removed.
+        picked_id = registry.async_get_entity_id(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_02:00:00:00:AA:01_device_tracker",
+        )
+        kept_auto_id = registry.async_get_entity_id(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_02:00:00:00:AA:02_device_tracker",
+        )
+        assert picked_id is not None
+        assert kept_auto_id is not None
+        kept_auto_state = hass.states.get(kept_auto_id)
+        assert kept_auto_state is not None and kept_auto_state.state == STATE_NOT_HOME
+        assert (
+            registry.async_get_entity_id(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_02:00:00:00:AA:03_device_tracker",
+            )
+            is None
+        )
+
+        # Turning option OFF removes all auto trackers on reload, keeps picked ones.
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:01"],
+                CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+                CONF_WIFI_CLIENT_TRACKERS: False,
+            },
+        )
+        await hass.async_block_till_done()
+
+        assert (
+            registry.async_get_entity_id(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_02:00:00:00:AA:01_device_tracker",
+            )
+            is not None
+        )
+        assert (
+            registry.async_get_entity_id(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_02:00:00:00:AA:02_device_tracker",
+            )
+            is None
+        )

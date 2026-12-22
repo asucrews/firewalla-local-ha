@@ -103,6 +103,7 @@
           "device_tracker_away_window": "Device-tracker away window (minutes)",
           "enable_network_entities": "Enable network status entities",
           "enable_ssid_entities": "Enable SSID status entities",
+          "wifi_client_trackers": "Expose Wi-Fi client device trackers",
           "llm_tool_mode": "AI assistant (MCP) tool access",
           "return_to_main_menu": "Back to main menu without saving",
           "update_interval": "Update interval (minutes)",
@@ -110,6 +111,7 @@
         },
         "data_description": {
           "device_tracker_away_window": "How long a tracked device stays home after its last activity. Presence only: this does not affect the device counters or connectivity.",
+          "wifi_client_trackers": "Automatically create hidden, enabled device_tracker entities for Wi-Fi clients with access-point attributes for network topology maps.",
           "llm_tool_mode": "Controls which tools the assistant can use. Levels above Summary only send network detail to your LLM provider, so use the lowest you need and consider who operates it. Requires Core 2026.10 or newer.",
           "update_interval": "How often to poll the Firewalla box. Shorter intervals update faster but load the local API more, so keep this shorter than the windows below.",
           "watched_device_online_window": "How long a device can be idle and still count as connected. Applies to the device counters, the VPN peer counts, and the device list, not only to watched devices."
@@ -666,6 +668,24 @@
           },
           "host_device_type": {
             "name": "Device type"
+          },
+          "ap_mac": {
+            "name": "AP MAC"
+          },
+          "bssid": {
+            "name": "BSSID"
+          },
+          "access_point": {
+            "name": "Access point"
+          },
+          "ssid": {
+            "name": "SSID"
+          },
+          "band": {
+            "name": "Band"
+          },
+          "is_wired": {
+            "name": "Wired"
           }
         }
       }
@@ -731,6 +751,24 @@
           },
           "host_device_type": {
             "name": "Device type"
+          },
+          "ap_mac": {
+            "name": "AP MAC"
+          },
+          "bssid": {
+            "name": "BSSID"
+          },
+          "access_point": {
+            "name": "Access point"
+          },
+          "ssid": {
+            "name": "SSID"
+          },
+          "band": {
+            "name": "Band"
+          },
+          "is_wired": {
+            "name": "Wired"
           }
         }
       }

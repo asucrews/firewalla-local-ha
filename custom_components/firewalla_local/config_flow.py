@@ -52,6 +52,7 @@ from .const import (
     CONF_WATCHED_DEVICE_ONLINE_WINDOW,
     CONF_WATCHED_DEVICES,
     CONF_WATCHED_USERS,
+    CONF_WIFI_CLIENT_TRACKERS,
     CONFIG_ERROR_CANNOT_CONNECT,
     CONFIG_ERROR_INVALID_HOST,
     CONFIG_ERROR_INVALID_QR,
@@ -65,6 +66,7 @@ from .const import (
     DEFAULT_PAIRING_DEVICE_NAME,
     DEFAULT_UPDATE_INTERVAL_MINUTES,
     DEFAULT_WATCHED_DEVICE_ONLINE_WINDOW_MINUTES,
+    DEFAULT_WIFI_CLIENT_TRACKERS,
     DOMAIN,
     LLM_TOOL_MODES,
     LOGGER,
@@ -137,6 +139,7 @@ class SystemSettingsOptionsInput(TypedDict):
     watched_device_online_window: int
     enable_network_entities: bool
     enable_ssid_entities: bool
+    wifi_client_trackers: bool
     llm_tool_mode: NotRequired[str]
 
 
@@ -767,6 +770,15 @@ class FirewallaOptionsFlow(OptionsFlow):
             return raw_value
         return DEFAULT_ENABLE_SSID_ENTITIES
 
+    def _get_stored_wifi_client_trackers(self) -> bool:
+        """Return the persisted Wi-Fi client trackers toggle or default when unset."""
+        raw_value = self._config_entry.options.get(
+            CONF_WIFI_CLIENT_TRACKERS, DEFAULT_WIFI_CLIENT_TRACKERS
+        )
+        if isinstance(raw_value, bool):
+            return raw_value
+        return DEFAULT_WIFI_CLIENT_TRACKERS
+
     def _get_stored_llm_tool_mode(self) -> str:
         """Return the persisted LLM tool mode or the default when unset."""
         raw_value = self._config_entry.options.get(
@@ -910,6 +922,7 @@ class FirewallaOptionsFlow(OptionsFlow):
         device_tracker_away_window: int | None = None,
         enable_network_entities: bool | None = None,
         enable_ssid_entities: bool | None = None,
+        wifi_client_trackers: bool | None = None,
         llm_tool_mode: str | None = None,
         selected_rule_ids: list[str] | None = None,
         selected_rule_templates: tuple[FirewallaRuleTemplate, ...] | None = None,
@@ -966,6 +979,11 @@ class FirewallaOptionsFlow(OptionsFlow):
                 self._get_stored_enable_ssid_entities()
                 if enable_ssid_entities is None
                 else enable_ssid_entities
+            ),
+            CONF_WIFI_CLIENT_TRACKERS: (
+                self._get_stored_wifi_client_trackers()
+                if wifi_client_trackers is None
+                else wifi_client_trackers
             ),
             CONF_LLM_TOOL_MODE: (
                 self._get_stored_llm_tool_mode()
@@ -1286,6 +1304,7 @@ class FirewallaOptionsFlow(OptionsFlow):
                     bool, user_input[CONF_ENABLE_NETWORK_ENTITIES]
                 ),
                 enable_ssid_entities=cast(bool, user_input[CONF_ENABLE_SSID_ENTITIES]),
+                wifi_client_trackers=cast(bool, user_input[CONF_WIFI_CLIENT_TRACKERS]),
                 llm_tool_mode=cast(
                     str,
                     user_input.get(
@@ -1311,6 +1330,7 @@ class FirewallaOptionsFlow(OptionsFlow):
                         CONF_ENABLE_NETWORK_ENTITIES
                     ],
                     enable_ssid_entities=typed_user_input[CONF_ENABLE_SSID_ENTITIES],
+                    wifi_client_trackers=typed_user_input[CONF_WIFI_CLIENT_TRACKERS],
                     llm_tool_mode=typed_user_input.get(
                         CONF_LLM_TOOL_MODE, self._get_stored_llm_tool_mode()
                     ),
@@ -1350,6 +1370,10 @@ class FirewallaOptionsFlow(OptionsFlow):
             vol.Required(
                 CONF_ENABLE_SSID_ENTITIES,
                 default=self._get_stored_enable_ssid_entities(),
+            ): bool,
+            vol.Required(
+                CONF_WIFI_CLIENT_TRACKERS,
+                default=self._get_stored_wifi_client_trackers(),
             ): bool,
         }
         if llm_tools_supported():
