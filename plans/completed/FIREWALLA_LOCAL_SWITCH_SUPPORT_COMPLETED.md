@@ -134,3 +134,9 @@ T5 (coordinator, after CP1 approval): merge to `main`, tag `2.7.0`, build and at
   - New installs get `..._switch_status` entity IDs; upgraded installs keep `..._ap_status`.
 
 ## Done
+
+2026-12-22: 2.7.0 released (merge dfcc742) and verified live (V3). Both switches show
+"Switch Status" with model fwsw-B, firmware, IP, ports 2-10; every port_<n>_network resolves
+(no None), so the bridge-member VLAN concern did not occur. Entity IDs kept `..._ap_status`.
+System Status shows all eight controller flags with the expected values. AP status unchanged.
+#4, #5, #6 closed. Remaining follow-ups (review log) go to the follow-up issue.
