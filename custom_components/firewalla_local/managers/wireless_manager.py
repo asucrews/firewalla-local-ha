@@ -16,6 +16,7 @@ from homeassistant.util.json import JsonObjectType
 from ..api import FirewallaApiClient
 from ..coordinator import FirewallaConfigEntry, FirewallaDataUpdateCoordinator
 from ..models import FirewallaAccessPointStatus
+from ..utils.values import normalized_epoch_seconds
 from .base_manager import FirewallaBaseManager
 
 _RAW_NETWORK_CONFIG_KEY: Final = "networkConfig"
@@ -76,6 +77,8 @@ _RAW_LINK_STATE_KEY: Final = "linkState"
 _RAW_ECM_CONN_COUNT_KEY: Final = "ecmConnCount"
 _RAW_LOAD_AVG_KEY: Final = "loadAvg"
 _RAW_FREE_OVERLAYFS_KEY: Final = "freeOverlayfs"
+_RAW_IMAGE_LAST_UPDATE_TS_KEY: Final = "imageLastUpdateTs"
+_RAW_LAST_CONFIG_APPLY_TS_KEY: Final = "lastConfigApplyTs"
 _RAW_LATENCY_TO_CONTROLLER_KEY: Final = "latencyToController"
 _RAW_UPSTREAM_RSSIS_KEY: Final = "upstreamRSSIs"
 _RAW_UPSTREAM_RX_RATES_KEY: Final = "upstreamRxRates"
@@ -385,6 +388,8 @@ class FirewallaAccessPointLive:
     load_5m: float | None = None
     load_15m: float | None = None
     free_storage_percent: float | None = None
+    last_firmware_update: datetime | None = None
+    last_config_applied: datetime | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -1019,6 +1024,12 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 load_5m=load_5m,
                 load_15m=load_15m,
                 free_storage_percent=free_storage_percent,
+                last_firmware_update=self._epoch_to_utc_datetime(
+                    raw_live.get(_RAW_IMAGE_LAST_UPDATE_TS_KEY)
+                ),
+                last_config_applied=self._epoch_to_utc_datetime(
+                    raw_live.get(_RAW_LAST_CONFIG_APPLY_TS_KEY)
+                ),
             )
             if live_mac:
                 self._ap_lookup.setdefault(live_mac, matched_asset_id)
@@ -1027,6 +1038,17 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 self._ap_lookup.setdefault(formatted_key, matched_asset_id)
 
         return live_by_ap
+
+    @staticmethod
+    def _epoch_to_utc_datetime(value: object) -> datetime | None:
+        """Return an aware UTC datetime from epoch seconds or milliseconds."""
+        seconds = normalized_epoch_seconds(value)
+        if seconds is None:
+            return None
+        try:
+            return datetime.fromtimestamp(seconds, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
 
     @staticmethod
     def _extract_uplink_speed(raw_live: Mapping[str, object]) -> int | None:

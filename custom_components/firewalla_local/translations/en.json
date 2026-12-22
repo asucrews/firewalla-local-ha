@@ -332,6 +332,24 @@
           },
           "wifi_dfs_channels": {
             "name": "WiFi DFS channels"
+          },
+          "doh_servers": {
+            "name": "DoH servers"
+          },
+          "doh_kill_switch": {
+            "name": "DoH kill switch"
+          },
+          "safe_search": {
+            "name": "Safe search"
+          },
+          "remote_support": {
+            "name": "Remote support"
+          },
+          "release_type": {
+            "name": "Release type"
+          },
+          "auto_upgrade": {
+            "name": "Auto upgrade"
           }
         }
       },
@@ -1259,6 +1277,210 @@
           }
         }
       },
+      "wan_usage_download": {
+        "name": "{wan_name} downloaded this month",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_usage": "Shows current-month WAN data usage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "wan_usage_upload": {
+        "name": "{wan_name} uploaded this month",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_usage": "Shows current-month WAN data usage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "wan_usage_total": {
+        "name": "{wan_name} data used this month",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_usage": "Shows current-month WAN data usage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "wan_data_plan": {
+        "name": "{wan_name} data plan",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_data_plan": "Shows the configured monthly data plan limit for this WAN"
+            }
+          },
+          "reset_day": {
+            "name": "Reset day"
+          }
+        }
+      },
+      "wan_data_plan_used": {
+        "name": "{wan_name} data plan used",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_wan_data_plan_used": "Shows the percentage of the monthly data plan used on this WAN"
+            }
+          }
+        }
+      },
+      "new_hosts_24h": {
+        "name": "New hosts (24 h)",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_new_hosts": "Shows newly discovered hosts within the 24-hour activity window"
+            }
+          },
+          "hosts": {
+            "name": "Hosts"
+          }
+        }
+      },
+      "new_hosts_7d": {
+        "name": "New hosts (7 days)",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_new_hosts": "Shows newly discovered hosts within the 7-day activity window"
+            }
+          },
+          "hosts": {
+            "name": "Hosts"
+          }
+        }
+      },
+      "weak_passwords": {
+        "name": "Weak passwords",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_weak_passwords": "Shows hosts with weak passwords found in the latest completed scan"
+            }
+          },
+          "hosts_scanned": {
+            "name": "Hosts scanned"
+          },
+          "weak_hosts": {
+            "name": "Weak hosts"
+          }
+        }
+      },
+      "last_weak_password_scan": {
+        "name": "Last weak-password scan",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_last_weak_password_scan": "Shows when the last weak-password scan completed"
+            }
+          }
+        }
+      },
+      "blocked_destinations_today": {
+        "name": "Blocked destinations today",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_blocked_destinations_today": "Shows blocked outbound destinations today since midnight (box time)"
+            }
+          },
+          "host_count": {
+            "name": "Host count"
+          },
+          "by_category": {
+            "name": "By category"
+          },
+          "window_start": {
+            "name": "Window start"
+          }
+        }
+      },
+      "blocked_inbound_today": {
+        "name": "Blocked inbound today",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_blocked_inbound_today": "Shows blocked inbound connection attempts today since midnight (box time)"
+            }
+          },
+          "region_count": {
+            "name": "Region count"
+          },
+          "top_regions": {
+            "name": "Top regions"
+          },
+          "window_start": {
+            "name": "Window start"
+          }
+        }
+      },
+      "upnp_mappings": {
+        "name": "UPnP mappings",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_upnp_mappings": "Shows enabled UPnP port mappings discovered by the Firewalla box"
+            }
+          },
+          "mappings": {
+            "name": "Mappings"
+          }
+        }
+      },
       "watched_user_today_usage": {
         "name": "{user_name} Usage",
         "state_attributes": {
@@ -1388,6 +1610,34 @@
             "name": "Purpose",
             "state": {
               "purpose_ap_uptime": "Shows when this access point last booted"
+            }
+          }
+        }
+      },
+      "ap_last_firmware_update": {
+        "name": "Last firmware update",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_last_firmware_update": "Shows when this access point last updated its firmware"
+            }
+          }
+        }
+      },
+      "ap_last_config_applied": {
+        "name": "Last config applied",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_last_config_applied": "Shows when this access point last applied configuration changes"
             }
           }
         }

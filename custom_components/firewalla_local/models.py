@@ -355,6 +355,18 @@ class FirewallaSystemStatus:
     disk_usage_percent_by_mount: dict[str, int] | None = None
 
 
+@dataclass(slots=True, frozen=True)
+class FirewallaSystemSettings:
+    """Normalized appliance settings surfaced on System Status."""
+
+    doh_servers: tuple[str, ...] | None = None
+    doh_kill_switch: bool | None = None
+    safe_search: dict[str, bool] | None = None
+    remote_support: bool | None = None
+    release_type: str | None = None
+    auto_upgrade: bool | None = None
+
+
 @dataclass(slots=True)
 class FirewallaAccessPointStatus:
     """Normalized system-status state for one AP7 access point."""
@@ -641,6 +653,80 @@ class FirewallaWanUsageSummary:
     wan_name: str | None
     download_bytes: int | None = None
     upload_bytes: int | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaWanDataPlan:
+    """Normalized monthly data-plan configuration for one WAN interface."""
+
+    wan_uuid: str
+    wan_name: str
+    total_bytes: int
+    reset_day: int | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaWeakPasswordScanSummary:
+    """Normalized summary of the newest completed weak-password scan task."""
+
+    weak_count: int
+    hosts_scanned: int
+    weak_hosts: tuple[str, ...]
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaBlockedDestinationsCategory:
+    """Normalized per-category blocked destinations summary for today's window."""
+
+    destinations: int
+    host_count: int | None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaBlockedDestinationsSummary:
+    """Normalized today's blocked destinations rollup from recentBlockStatsAggr."""
+
+    total_destinations: int
+    host_count: int | None
+    by_category: dict[str, FirewallaBlockedDestinationsCategory]
+    window_start: str | None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaBlockedInboundRegion:
+    """Normalized inbound block count for one source region."""
+
+    region: str
+    count: int
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaBlockedInboundSummary:
+    """Normalized today's blocked inbound rollup from dailyInboundBlockStats."""
+
+    total_count: int
+    region_count: int | None
+    top_regions: tuple[FirewallaBlockedInboundRegion, ...]
+    window_start: str | None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaUpnpMapping:
+    """Normalized enabled UPnP port mapping from scan.upnp."""
+
+    protocol: str | None
+    public_port: int | None
+    private_ip: str | None
+    private_port: int | None
+    description: str | None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaUpnpSummary:
+    """Normalized summary of enabled UPnP port mappings."""
+
+    enabled_count: int
+    mappings: tuple[FirewallaUpnpMapping, ...]
 
 
 @dataclass(slots=True, frozen=True)
@@ -1035,6 +1121,7 @@ class FirewallaHostRuntime:
     # lasts until someone turns it off. None for a standalone VPN peer.
     emergency_access: bool | None = None
     emergency_access_until: int | None = None
+    first_found: float | None = None
 
 
 @dataclass(slots=True, frozen=True)

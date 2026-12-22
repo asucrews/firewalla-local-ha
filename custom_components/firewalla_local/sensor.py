@@ -31,6 +31,11 @@ from .const import (
     ATTR_ALARM_PENDING_COUNT,
     ATTR_AP_LOAD_5M,
     ATTR_AP_LOAD_15M,
+    ATTR_BLOCKED_DESTINATIONS_BY_CATEGORY,
+    ATTR_BLOCKED_DESTINATIONS_HOST_COUNT,
+    ATTR_BLOCKED_INBOUND_REGION_COUNT,
+    ATTR_BLOCKED_INBOUND_TOP_REGIONS,
+    ATTR_BLOCKED_WINDOW_START,
     ATTR_INTERNET_QUALITY_PING_LATENCY,
     ATTR_INTERNET_QUALITY_PING_LATENCY_MAX,
     ATTR_INTERNET_QUALITY_PING_LATENCY_MEDIAN,
@@ -41,6 +46,7 @@ from .const import (
     ATTR_INTERNET_QUALITY_SAMPLED_AT_TIMESTAMP,
     ATTR_INTERNET_QUALITY_WAN_NAME,
     ATTR_INTERNET_QUALITY_WAN_UUID,
+    ATTR_NEW_HOSTS,
     ATTR_SPEED_TEST_DOWNLOAD_MBYTES,
     ATTR_SPEED_TEST_ISP,
     ATTR_SPEED_TEST_JITTER,
@@ -61,6 +67,8 @@ from .const import (
     ATTR_SPEED_TEST_VENDOR,
     ATTR_SPEED_TEST_WAN_NAME,
     ATTR_SPEED_TEST_WAN_UUID,
+    ATTR_UPNP_MAPPINGS,
+    ATTR_WAN_DATA_PLAN_RESET_DAY,
     ATTR_WATCHED_USER_APP_USAGE_BY_APP,
     ATTR_WATCHED_USER_ASSOCIATED_HOST_COUNT,
     ATTR_WATCHED_USER_ASSOCIATED_HOST_GROUP,
@@ -68,6 +76,8 @@ from .const import (
     ATTR_WATCHED_USER_LAST_ACTIVE,
     ATTR_WATCHED_USER_LAST_ACTIVE_TIMESTAMP,
     ATTR_WATCHED_USER_UNIQUE_USAGE_TODAY,
+    ATTR_WEAK_PASSWORDS_HOSTS_SCANNED,
+    ATTR_WEAK_PASSWORDS_WEAK_HOSTS,
     ENTITY_SUFFIX_SENSOR,
     MANUFACTURER,
     TRANS_KEY_ENTITY_SENSOR_ALARM_COUNT,
@@ -78,6 +88,8 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_AP_CPU_USAGE,
     TRANS_KEY_ENTITY_SENSOR_AP_FREE_MEMORY,
     TRANS_KEY_ENTITY_SENSOR_AP_FREE_STORAGE,
+    TRANS_KEY_ENTITY_SENSOR_AP_LAST_CONFIG_APPLIED,
+    TRANS_KEY_ENTITY_SENSOR_AP_LAST_FIRMWARE_UPDATE,
     TRANS_KEY_ENTITY_SENSOR_AP_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_AP_LOAD_AVERAGE,
     TRANS_KEY_ENTITY_SENSOR_AP_PORT_RX_BYTES,
@@ -87,6 +99,11 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_MAC,
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_SPEED,
     TRANS_KEY_ENTITY_SENSOR_AP_UPTIME,
+    TRANS_KEY_ENTITY_SENSOR_BLOCKED_DESTINATIONS_TODAY,
+    TRANS_KEY_ENTITY_SENSOR_BLOCKED_INBOUND_TODAY,
+    TRANS_KEY_ENTITY_SENSOR_LAST_WEAK_PASSWORD_SCAN,
+    TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_7D,
+    TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_24H,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_RX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_TX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_CLIENTS,
@@ -98,12 +115,19 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_LINK_DROPS,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_PORT_SPEED,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME,
+    TRANS_KEY_ENTITY_SENSOR_UPNP_MAPPINGS,
+    TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN,
+    TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN_USED,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_PACKET_LOSS,
     TRANS_KEY_ENTITY_SENSOR_WAN_SPEED_TEST_DOWNLOAD,
     TRANS_KEY_ENTITY_SENSOR_WAN_SPEED_TEST_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_WAN_SPEED_TEST_UPLOAD,
+    TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_DOWNLOAD,
+    TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_TOTAL,
+    TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_UPLOAD,
     TRANS_KEY_ENTITY_SENSOR_WATCHED_USER_TODAY_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_WEAK_PASSWORDS,
     TRANS_KEY_PURPOSE_ALARM_ACTIVITY,
     TRANS_KEY_PURPOSE_AP_ACTIVE_CONNECTIONS,
     TRANS_KEY_PURPOSE_AP_CHANNEL_UTILIZATION,
@@ -111,6 +135,8 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_CPU_USAGE,
     TRANS_KEY_PURPOSE_AP_FREE_MEMORY,
     TRANS_KEY_PURPOSE_AP_FREE_STORAGE,
+    TRANS_KEY_PURPOSE_AP_LAST_CONFIG_APPLIED,
+    TRANS_KEY_PURPOSE_AP_LAST_FIRMWARE_UPDATE,
     TRANS_KEY_PURPOSE_AP_LATENCY,
     TRANS_KEY_PURPOSE_AP_LOAD_AVERAGE,
     TRANS_KEY_PURPOSE_AP_PORT_SPEED,
@@ -119,7 +145,11 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_UPLINK_MAC,
     TRANS_KEY_PURPOSE_AP_UPLINK_SPEED,
     TRANS_KEY_PURPOSE_AP_UPTIME,
+    TRANS_KEY_PURPOSE_BLOCKED_DESTINATIONS_TODAY,
+    TRANS_KEY_PURPOSE_BLOCKED_INBOUND_TODAY,
     TRANS_KEY_PURPOSE_INTERNET_QUALITY,
+    TRANS_KEY_PURPOSE_LAST_WEAK_PASSWORD_SCAN,
+    TRANS_KEY_PURPOSE_NEW_HOSTS,
     TRANS_KEY_PURPOSE_SPEED_TEST,
     TRANS_KEY_PURPOSE_SSID_CLIENTS,
     TRANS_KEY_PURPOSE_SSID_TRAFFIC,
@@ -131,7 +161,12 @@ from .const import (
     TRANS_KEY_PURPOSE_SYSTEM_PORT_LINK_DROPS,
     TRANS_KEY_PURPOSE_SYSTEM_PORT_SPEED,
     TRANS_KEY_PURPOSE_SYSTEM_UPTIME,
+    TRANS_KEY_PURPOSE_UPNP_MAPPINGS,
+    TRANS_KEY_PURPOSE_WAN_DATA_PLAN,
+    TRANS_KEY_PURPOSE_WAN_DATA_PLAN_USED,
+    TRANS_KEY_PURPOSE_WAN_USAGE,
     TRANS_KEY_PURPOSE_WATCHED_USER_USAGE,
+    TRANS_KEY_PURPOSE_WEAK_PASSWORDS,
     TRANS_PLACEHOLDER_BAND,
     TRANS_PLACEHOLDER_MOUNT,
     TRANS_PLACEHOLDER_PORT,
@@ -150,7 +185,13 @@ from .models import (
     FirewallaInternetQualitySample,
     FirewallaSpeedTestResult,
     FirewallaSystemPortState,
+    FirewallaWanDataPlan,
+    FirewallaWanUsageSummary,
     FirewallaWatchedUser,
+)
+from .utils.host_activity import (
+    NEW_HOST_7D_WINDOW_SECONDS,
+    NEW_HOST_24H_WINDOW_SECONDS,
 )
 from .utils.values import iso_instant
 
@@ -189,6 +230,27 @@ async def async_setup_entry(
             )
         )
 
+    wan_usage_entities: list[SensorEntity] = []
+    for (
+        usage_summary
+    ) in entry.runtime_data.integration_manager.get_current_wan_usage_summaries():
+        wan_usage_entities.extend(
+            (
+                FirewallaWanUsageDownloadSensor(entry, usage_summary.wan_uuid),
+                FirewallaWanUsageUploadSensor(entry, usage_summary.wan_uuid),
+                FirewallaWanUsageTotalSensor(entry, usage_summary.wan_uuid),
+            )
+        )
+
+    wan_data_plan_entities: list[SensorEntity] = []
+    for data_plan in entry.runtime_data.integration_manager.get_wan_data_plans():
+        wan_data_plan_entities.extend(
+            (
+                FirewallaWanDataPlanSensor(entry, data_plan.wan_uuid),
+                FirewallaWanDataPlanUsedSensor(entry, data_plan.wan_uuid),
+            )
+        )
+
     ap_entities: list[SensorEntity] = []
     wireless_manager = entry.runtime_data.wireless_manager
     for ap in wireless_manager.get_access_points():
@@ -206,6 +268,8 @@ async def async_setup_entry(
                 FirewallaAccessPointActiveConnectionsSensor(entry, ap.asset_id),
                 FirewallaAccessPointLoadAverageSensor(entry, ap.asset_id),
                 FirewallaAccessPointFreeStorageSensor(entry, ap.asset_id),
+                FirewallaAccessPointLastFirmwareUpdateSensor(entry, ap.asset_id),
+                FirewallaAccessPointLastConfigAppliedSensor(entry, ap.asset_id),
             )
         )
         if (live := wireless_manager.get_access_point_live(ap.asset_id)) is not None:
@@ -282,9 +346,18 @@ async def async_setup_entry(
     async_add_entities(
         [
             FirewallaAlarmCountSensor(entry),
+            FirewallaNewHosts24hSensor(entry),
+            FirewallaNewHosts7dSensor(entry),
+            FirewallaWeakPasswordsSensor(entry),
+            FirewallaLastWeakPasswordScanSensor(entry),
+            FirewallaBlockedDestinationsTodaySensor(entry),
+            FirewallaBlockedInboundTodaySensor(entry),
+            FirewallaUpnpMappingsSensor(entry),
             *system_health_entities,
             *system_port_entities,
             *speed_test_entities,
+            *wan_usage_entities,
+            *wan_data_plan_entities,
             *ap_entities,
             *ssid_entities,
             *[
@@ -337,6 +410,263 @@ def _mount_object_id_slug(mount: str) -> str:
     if mount == "/":
         return "root"
     return mount.strip("/").replace("/", "_")
+
+
+class _FirewallaNewHostsSensor(FirewallaEntity, SensorEntity):
+    """Shared base for newly discovered host count sensors."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        *,
+        window_seconds: int,
+        object_id: str,
+        translation_key: str,
+    ) -> None:
+        """Initialize one new-hosts sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._window_seconds = window_seconds
+        self._attr_translation_key = translation_key
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=object_id,
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return count of hosts first found within the configured window."""
+        result = self.host_manager.new_hosts_in_window(self._window_seconds)
+        return result[0] if result is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded list of newest host names in the window."""
+        result = self.host_manager.new_hosts_in_window(self._window_seconds)
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_NEW_HOSTS),
+            ATTR_NEW_HOSTS: list(result[1]) if result is not None else None,
+        }
+
+
+class FirewallaNewHosts24hSensor(_FirewallaNewHostsSensor):
+    """Expose count of hosts first found within 24 hours of activity reference."""
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the 24-hour new-hosts sensor."""
+        super().__init__(
+            entry,
+            window_seconds=NEW_HOST_24H_WINDOW_SECONDS,
+            object_id="new_hosts_24h",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_24H,
+        )
+
+
+class FirewallaNewHosts7dSensor(_FirewallaNewHostsSensor):
+    """Expose count of hosts first found within 7 days of activity reference."""
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the 7-day new-hosts sensor."""
+        super().__init__(
+            entry,
+            window_seconds=NEW_HOST_7D_WINDOW_SECONDS,
+            object_id="new_hosts_7d",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_NEW_HOSTS_7D,
+        )
+
+
+class FirewallaWeakPasswordsSensor(FirewallaEntity, SensorEntity):
+    """Expose count of hosts with weak passwords in the latest completed scan."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_WEAK_PASSWORDS
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the weak-passwords sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="weak_passwords",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return count of weak-password hosts in the newest completed scan task."""
+        summary = self.integration_manager.get_weak_password_scan_summary()
+        return summary.weak_count if summary is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return scanned host count and capped list of weak host names."""
+        summary = self.integration_manager.get_weak_password_scan_summary()
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_WEAK_PASSWORDS),
+            ATTR_WEAK_PASSWORDS_HOSTS_SCANNED: (
+                summary.hosts_scanned if summary is not None else None
+            ),
+            ATTR_WEAK_PASSWORDS_WEAK_HOSTS: (
+                list(summary.weak_hosts) if summary is not None else None
+            ),
+        }
+
+
+class FirewallaLastWeakPasswordScanSensor(FirewallaEntity, SensorEntity):
+    """Expose completion timestamp of the last weak-password scan."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_LAST_WEAK_PASSWORD_SCAN
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the last-weak-password-scan diagnostic timestamp sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="last_weak_password_scan",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return UTC completion timestamp of the last weak-password scan."""
+        return self.integration_manager.get_last_weak_password_scan_at()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(TRANS_KEY_PURPOSE_LAST_WEAK_PASSWORD_SCAN)
+
+
+class FirewallaBlockedDestinationsTodaySensor(FirewallaEntity, SensorEntity):
+    """Expose blocked outbound destinations today since midnight (box time)."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_BLOCKED_DESTINATIONS_TODAY
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the blocked-destinations today sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="blocked_destinations_today",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return total blocked destinations in today's rollup."""
+        summary = self.integration_manager.get_blocked_destinations_today_summary()
+        return summary.total_destinations if summary is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return host count, category breakdown, and window start."""
+        summary = self.integration_manager.get_blocked_destinations_today_summary()
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_BLOCKED_DESTINATIONS_TODAY),
+            ATTR_BLOCKED_DESTINATIONS_HOST_COUNT: (
+                summary.host_count if summary is not None else None
+            ),
+            ATTR_BLOCKED_DESTINATIONS_BY_CATEGORY: (
+                {
+                    key: {
+                        "destinations": category.destinations,
+                        "host_count": category.host_count,
+                    }
+                    for key, category in summary.by_category.items()
+                }
+                if summary is not None
+                else None
+            ),
+            ATTR_BLOCKED_WINDOW_START: (
+                summary.window_start if summary is not None else None
+            ),
+        }
+
+
+class FirewallaBlockedInboundTodaySensor(FirewallaEntity, SensorEntity):
+    """Expose blocked inbound attempts today since midnight (box time)."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_BLOCKED_INBOUND_TODAY
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the blocked-inbound today sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="blocked_inbound_today",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return total blocked inbound attempts in today's rollup."""
+        summary = self.integration_manager.get_blocked_inbound_today_summary()
+        return summary.total_count if summary is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return region count, top 5 regions, and window start."""
+        summary = self.integration_manager.get_blocked_inbound_today_summary()
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_BLOCKED_INBOUND_TODAY),
+            ATTR_BLOCKED_INBOUND_REGION_COUNT: (
+                summary.region_count if summary is not None else None
+            ),
+            ATTR_BLOCKED_INBOUND_TOP_REGIONS: (
+                [
+                    {"region": item.region, "count": item.count}
+                    for item in summary.top_regions
+                ]
+                if summary is not None
+                else None
+            ),
+            ATTR_BLOCKED_WINDOW_START: (
+                summary.window_start if summary is not None else None
+            ),
+        }
+
+
+class FirewallaUpnpMappingsSensor(FirewallaEntity, SensorEntity):
+    """Expose count of enabled UPnP port mappings."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = TRANS_KEY_ENTITY_SENSOR_UPNP_MAPPINGS
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the UPnP mappings sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id="upnp_mappings",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return count of enabled UPnP mappings."""
+        summary = self.integration_manager.get_upnp_mappings_summary()
+        return summary.enabled_count if summary is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return capped list of enabled UPnP mapping dicts."""
+        summary = self.integration_manager.get_upnp_mappings_summary()
+        return {
+            **self.build_state_attributes(TRANS_KEY_PURPOSE_UPNP_MAPPINGS),
+            ATTR_UPNP_MAPPINGS: (
+                [
+                    {
+                        "protocol": mapping.protocol,
+                        "public_port": mapping.public_port,
+                        "private_ip": mapping.private_ip,
+                        "private_port": mapping.private_port,
+                        "description": mapping.description,
+                    }
+                    for mapping in summary.mappings
+                ]
+                if summary is not None
+                else None
+            ),
+        }
 
 
 class _FirewallaSystemHealthSensor(FirewallaEntity, SensorEntity):
@@ -938,6 +1268,218 @@ class FirewallaWanInternetQualityPacketLossSensor(FirewallaWanInternetQualitySen
         return sample.ping_packet_loss_percent if sample is not None else None
 
 
+class _FirewallaWanMonthlySensor(FirewallaEntity, SensorEntity):
+    """Shared base for WAN-scoped monthly usage and data-plan sensors."""
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        wan_uuid: str,
+        *,
+        object_id_suffix: str,
+        translation_key: str,
+        purpose_key: str,
+    ) -> None:
+        """Initialize one WAN-scoped monthly usage or data-plan sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._wan_uuid = wan_uuid
+        self._purpose_key = purpose_key
+        self._attr_translation_key = translation_key
+        self._update_translation_placeholders()
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"wan_{wan_uuid}_{object_id_suffix}",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def _usage_summary(self) -> FirewallaWanUsageSummary | None:
+        """Return the current-month usage summary for this WAN, if present."""
+        summaries = self.integration_manager.get_current_wan_usage_summaries(
+            wan_uuid=self._wan_uuid
+        )
+        return summaries[0] if summaries else None
+
+    @property
+    def _data_plan(self) -> FirewallaWanDataPlan | None:
+        """Return the enabled data plan for this WAN, if present."""
+        return self.integration_manager.get_wan_data_plan(self._wan_uuid)
+
+    def _resolve_wan_name(self) -> str:
+        """Return the current user-facing WAN label for this sensor."""
+        for wan in self.integration_manager.get_available_wans():
+            if wan.uuid == self._wan_uuid:
+                return wan.name
+        return self._wan_uuid
+
+    def _update_translation_placeholders(self) -> None:
+        """Refresh WAN placeholders from the latest runtime inventory."""
+        self._attr_translation_placeholders = {
+            TRANS_PLACEHOLDER_WAN_NAME: self._resolve_wan_name()
+        }
+        self.__dict__.pop("name", None)
+
+    def _handle_coordinator_update(self) -> None:
+        """Refresh dynamic placeholders before writing updated state."""
+        self._update_translation_placeholders()
+        super()._handle_coordinator_update()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(self._purpose_key)
+
+
+class _FirewallaWanUsageSensor(_FirewallaWanMonthlySensor):
+    """Shared base for WAN-scoped monthly data-usage counters."""
+
+    _attr_device_class = SensorDeviceClass.DATA_SIZE
+    _attr_native_unit_of_measurement = UnitOfInformation.BYTES
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        wan_uuid: str,
+        *,
+        metric: str,
+        translation_key: str,
+    ) -> None:
+        """Initialize one WAN monthly data-usage sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            object_id_suffix=f"usage_{metric}",
+            translation_key=translation_key,
+            purpose_key=TRANS_KEY_PURPOSE_WAN_USAGE,
+        )
+
+
+class FirewallaWanUsageDownloadSensor(_FirewallaWanUsageSensor):
+    """Expose current-month downloaded bytes for one WAN interface."""
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN monthly download usage sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            metric="download",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_DOWNLOAD,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return current-month downloaded bytes for this WAN."""
+        summary = self._usage_summary
+        return summary.download_bytes if summary is not None else None
+
+
+class FirewallaWanUsageUploadSensor(_FirewallaWanUsageSensor):
+    """Expose current-month uploaded bytes for one WAN interface."""
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN monthly upload usage sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            metric="upload",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_UPLOAD,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return current-month uploaded bytes for this WAN."""
+        summary = self._usage_summary
+        return summary.upload_bytes if summary is not None else None
+
+
+class FirewallaWanUsageTotalSensor(_FirewallaWanUsageSensor):
+    """Expose combined current-month data used (download + upload) for one WAN."""
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN monthly total usage sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            metric="total",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_USAGE_TOTAL,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return combined current-month downloaded + uploaded bytes for this WAN."""
+        summary = self._usage_summary
+        if summary is None or (
+            summary.download_bytes is None and summary.upload_bytes is None
+        ):
+            return None
+        return (summary.download_bytes or 0) + (summary.upload_bytes or 0)
+
+
+class FirewallaWanDataPlanSensor(_FirewallaWanMonthlySensor):
+    """Expose configured monthly data-plan cap in bytes for one WAN."""
+
+    _attr_device_class = SensorDeviceClass.DATA_SIZE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = UnitOfInformation.BYTES
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN data-plan limit sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            object_id_suffix="data_plan",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN,
+            purpose_key=TRANS_KEY_PURPOSE_WAN_DATA_PLAN,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the configured monthly data-plan limit in bytes."""
+        plan = self._data_plan
+        return plan.total_bytes if plan is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return metadata attributes including the plan reset day of month."""
+        plan = self._data_plan
+        return {
+            **super().extra_state_attributes,
+            ATTR_WAN_DATA_PLAN_RESET_DAY: plan.reset_day if plan is not None else None,
+        }
+
+
+class FirewallaWanDataPlanUsedSensor(_FirewallaWanMonthlySensor):
+    """Expose percentage of monthly data plan used for one WAN."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, wan_uuid: str) -> None:
+        """Initialize one WAN data-plan percentage used sensor."""
+        super().__init__(
+            entry,
+            wan_uuid,
+            object_id_suffix="data_plan_used",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_WAN_DATA_PLAN_USED,
+            purpose_key=TRANS_KEY_PURPOSE_WAN_DATA_PLAN_USED,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return percentage of monthly data plan used (1 decimal, may exceed 100)."""
+        plan = self._data_plan
+        summary = self._usage_summary
+        if (
+            plan is None
+            or plan.total_bytes <= 0
+            or summary is None
+            or (summary.download_bytes is None and summary.upload_bytes is None)
+        ):
+            return None
+        used_bytes = (summary.download_bytes or 0) + (summary.upload_bytes or 0)
+        return round((used_bytes / plan.total_bytes) * 100, 1)
+
+
 class FirewallaWatchedUserTodayUsageSensor(FirewallaEntity, SensorEntity):
     """Expose today's total usage for one selected watched user."""
 
@@ -1305,6 +1847,52 @@ class FirewallaAccessPointUptimeSensor(_FirewallaAccessPointLiveSensor):
         """Return the AP boot timestamp."""
         live = self._ap_live
         return live.boot_time if live is not None else None
+
+
+class FirewallaAccessPointLastFirmwareUpdateSensor(_FirewallaAccessPointLiveSensor):
+    """Expose last firmware update timestamp for one AP7 access point."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the AP last-firmware-update timestamp sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="last_firmware_update",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_LAST_FIRMWARE_UPDATE,
+            purpose_key=TRANS_KEY_PURPOSE_AP_LAST_FIRMWARE_UPDATE,
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return UTC timestamp of the AP's last firmware update."""
+        live = self._ap_live
+        return live.last_firmware_update if live is not None else None
+
+
+class FirewallaAccessPointLastConfigAppliedSensor(_FirewallaAccessPointLiveSensor):
+    """Expose last config applied timestamp for one AP7 access point."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the AP last-config-applied timestamp sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="last_config_applied",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_LAST_CONFIG_APPLIED,
+            purpose_key=TRANS_KEY_PURPOSE_AP_LAST_CONFIG_APPLIED,
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return UTC timestamp of the AP's last applied config."""
+        live = self._ap_live
+        return live.last_config_applied if live is not None else None
 
 
 class FirewallaAccessPointLatencySensor(_FirewallaAccessPointLiveSensor):

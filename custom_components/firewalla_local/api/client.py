@@ -64,6 +64,7 @@ from ..utils.flow import build_flow_record
 from ..utils.network import build_network_inventory
 from ..utils.values import (
     normalized_bool,
+    normalized_epoch_seconds,
     normalized_float,
     normalized_int,
     normalized_packet_loss_percent,
@@ -244,6 +245,7 @@ _RAW_HOST_USER_LOCAL_DOMAIN_KEY: Final = "userLocalDomain"
 _RAW_HOST_IP_KEY: Final = "ip"
 _RAW_HOST_LAST_ACTIVE_KEY: Final = "lastActive"
 _RAW_HOST_LAST_ACTIVE_TIMESTAMP_KEY: Final = "lastActiveTimestamp"
+_RAW_HOST_FIRST_FOUND_KEY: Final = "firstFound"
 _RAW_HOST_FLOWSUMMARY_KEY: Final = "flowsummary"
 _RAW_HOST_STALE_KEY: Final = "stale"
 _RAW_HOST_POLICY_KEY: Final = "policy"
@@ -2519,6 +2521,9 @@ class FirewallaApiClient:
                     monitoring=self._resolve_host_monitoring(raw_host),
                     emergency_access=emergency_access,
                     emergency_access_until=emergency_access_until,
+                    first_found=normalized_epoch_seconds(
+                        raw_host.get(_RAW_HOST_FIRST_FOUND_KEY)
+                    ),
                 )
             )
 

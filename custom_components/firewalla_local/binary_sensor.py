@@ -78,6 +78,7 @@ from .const import (
     ATTR_SWITCH_MODEL,
     ATTR_SWITCH_NAME,
     ATTR_SWITCH_PORTS,
+    ATTR_SYSTEM_AUTO_UPGRADE,
     ATTR_SYSTEM_BLUETOOTH_MAC,
     ATTR_SYSTEM_BOOT_COMPLETE,
     ATTR_SYSTEM_BOX_IMAGE_CODENAME,
@@ -87,6 +88,8 @@ from .const import (
     ATTR_SYSTEM_CURRENT_WAN_USAGE,
     ATTR_SYSTEM_DDNS,
     ATTR_SYSTEM_DISK_USAGE_PERCENT_BY_MOUNT,
+    ATTR_SYSTEM_DOH_KILL_SWITCH,
+    ATTR_SYSTEM_DOH_SERVERS,
     ATTR_SYSTEM_FIRMWARE_RELEASE_TYPE,
     ATTR_SYSTEM_FLOW_CONTROL,
     ATTR_SYSTEM_HOSTS_OFFLINE,
@@ -97,8 +100,11 @@ from .const import (
     ATTR_SYSTEM_MEMORY_USAGE_PERCENT,
     ATTR_SYSTEM_PORT_DUPLEX,
     ATTR_SYSTEM_PORTS,
+    ATTR_SYSTEM_RELEASE_TYPE,
+    ATTR_SYSTEM_REMOTE_SUPPORT,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT,
     ATTR_SYSTEM_RUNTIME_DATA_UPDATED_AT_TIMESTAMP,
+    ATTR_SYSTEM_SAFE_SEARCH,
     ATTR_SYSTEM_SOFTWARE_VERSION,
     ATTR_SYSTEM_STORM_CONTROL,
     ATTR_SYSTEM_STP_ENABLED,
@@ -300,6 +306,7 @@ class FirewallaSystemStatusBinarySensor(FirewallaEntity, BinarySensorEntity):
         """Return stable system-status metadata attributes."""
         system_status = self.system_status
         global_config = self.wireless_manager.get_global_sys_config()
+        system_settings = self.integration_manager.get_system_settings()
         return {
             **self.build_state_attributes(TRANS_KEY_PURPOSE_SYSTEM_BOOT_STATUS),
             **self.build_activity_basis_attributes(),
@@ -403,6 +410,20 @@ class FirewallaSystemStatusBinarySensor(FirewallaEntity, BinarySensorEntity):
             ATTR_SYSTEM_WIFI_DFS_CHANNELS: (
                 global_config.wifi_dfs_channels if global_config is not None else None
             ),
+            ATTR_SYSTEM_DOH_SERVERS: (
+                list(system_settings.doh_servers)
+                if system_settings.doh_servers is not None
+                else None
+            ),
+            ATTR_SYSTEM_DOH_KILL_SWITCH: system_settings.doh_kill_switch,
+            ATTR_SYSTEM_SAFE_SEARCH: (
+                dict(system_settings.safe_search)
+                if system_settings.safe_search is not None
+                else None
+            ),
+            ATTR_SYSTEM_REMOTE_SUPPORT: system_settings.remote_support,
+            ATTR_SYSTEM_RELEASE_TYPE: system_settings.release_type,
+            ATTR_SYSTEM_AUTO_UPGRADE: system_settings.auto_upgrade,
         }
 
     def _build_ports_attribute(self) -> dict[str, dict[str, str | int | None]]:

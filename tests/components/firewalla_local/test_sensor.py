@@ -28,6 +28,11 @@ from custom_components.firewalla_local.const import (
     ATTR_AP_LOAD_5M,
     ATTR_AP_LOAD_15M,
     ATTR_AP_PORT_LINK_STATE,
+    ATTR_BLOCKED_DESTINATIONS_BY_CATEGORY,
+    ATTR_BLOCKED_DESTINATIONS_HOST_COUNT,
+    ATTR_BLOCKED_INBOUND_REGION_COUNT,
+    ATTR_BLOCKED_INBOUND_TOP_REGIONS,
+    ATTR_BLOCKED_WINDOW_START,
     ATTR_INTEGRATION,
     ATTR_INTERNET_QUALITY_PING_LATENCY,
     ATTR_INTERNET_QUALITY_PING_LATENCY_MAX,
@@ -39,6 +44,7 @@ from custom_components.firewalla_local.const import (
     ATTR_INTERNET_QUALITY_SAMPLED_AT_TIMESTAMP,
     ATTR_INTERNET_QUALITY_WAN_NAME,
     ATTR_INTERNET_QUALITY_WAN_UUID,
+    ATTR_NEW_HOSTS,
     ATTR_PURPOSE,
     ATTR_SPEED_TEST_DOWNLOAD_MBYTES,
     ATTR_SPEED_TEST_ISP,
@@ -82,6 +88,8 @@ from custom_components.firewalla_local.const import (
     ATTR_SYSTEM_UPTIME_SECONDS,
     ATTR_SYSTEM_WAN_IP,
     ATTR_SYSTEM_WAN_IPS,
+    ATTR_UPNP_MAPPINGS,
+    ATTR_WAN_DATA_PLAN_RESET_DAY,
     ATTR_WATCHED_USER_APP_USAGE_BY_APP,
     ATTR_WATCHED_USER_ASSOCIATED_HOST_COUNT,
     ATTR_WATCHED_USER_ASSOCIATED_HOST_GROUP,
@@ -89,6 +97,8 @@ from custom_components.firewalla_local.const import (
     ATTR_WATCHED_USER_LAST_ACTIVE,
     ATTR_WATCHED_USER_LAST_ACTIVE_TIMESTAMP,
     ATTR_WATCHED_USER_UNIQUE_USAGE_TODAY,
+    ATTR_WEAK_PASSWORDS_HOSTS_SCANNED,
+    ATTR_WEAK_PASSWORDS_WEAK_HOSTS,
     CONF_AID,
     CONF_EID,
     CONF_ENABLE_SSID_ENTITIES,
@@ -2791,3 +2801,1047 @@ async def test_ap_ports_and_extras_entities_switches_and_reconcile(
     assert registry.async_get(office_ecm.entity_id) is None
     assert registry.async_get(office_load.entity_id) is None
     assert registry.async_get(office_storage.entity_id) is None
+
+
+async def test_wan_monthly_usage_and_data_plan_sensors(hass: HomeAssistant) -> None:
+    """Test D1 monthly WAN usage and D2 data plan sensors, edge cases, and reconcile."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    def _wan_payload(
+        *,
+        usage: dict[str, object],
+        data_plan: object,
+    ) -> dict[str, object]:
+        return {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "networkConfig": {
+                "interface": {
+                    "phy": {
+                        "eth0": {
+                            "meta": {
+                                "name": "ISP Primary",
+                                "type": "wan",
+                                "uuid": "wan-uuid-1",
+                            }
+                        },
+                        "eth1": {
+                            "meta": {
+                                "name": "ISP Backup",
+                                "type": "wan",
+                                "uuid": "wan-uuid-2",
+                            }
+                        },
+                        "eth2": {
+                            "meta": {
+                                "name": "ISP Disabled",
+                                "type": "wan",
+                                "uuid": "wan-uuid-3",
+                            }
+                        },
+                        "eth3": {
+                            "meta": {
+                                "name": "ISP Zero",
+                                "type": "wan",
+                                "uuid": "wan-uuid-4",
+                            }
+                        },
+                    }
+                }
+            },
+            "networkProfiles": {
+                "wan-uuid-1": {"intf": "eth0"},
+                "wan-uuid-2": {"intf": "eth1"},
+                "wan-uuid-3": {"intf": "eth2"},
+                "wan-uuid-4": {"intf": "eth3"},
+            },
+            "monthlyDataUsageOnWans": usage,
+            "dataUsagePlan": data_plan,
+        }
+
+    initial_payload = _wan_payload(
+        usage={
+            "wan-uuid-1": {
+                "totalDownload": 750_000_000_000,
+                "totalUpload": 250_000_000_000,
+            },
+            "wan-uuid-2": {
+                "totalDownload": 1_500_000_000_000,
+                "totalUpload": 750_000_000_000,
+            },
+            "wan-uuid-3": {
+                "totalDownload": "4096",
+                "totalUpload": True,
+            },
+        },
+        data_plan={
+            "total": 999_999_999,
+            "date": 15,
+            "wanConfs": {
+                "wan-uuid-1": {
+                    "enable": True,
+                    "total": 1_000_000_000_000,
+                    "date": 1,
+                },
+                "wan-uuid-2": {
+                    "enable": True,
+                    "total": 2_000_000_000_000,
+                    "date": "12",
+                },
+                "wan-uuid-3": {
+                    "enable": False,
+                    "total": 500_000_000_000,
+                    "date": 5,
+                },
+                "wan-uuid-4": {
+                    "enable": True,
+                    "total": 0,
+                    "date": 1,
+                },
+            },
+        },
+    )
+
+    # Refresh 1: wan-uuid-1 exceeds 100% cap, wan-uuid-2 loses usage & plan disabled,
+    # wan-uuid-3 loses usage entry completely, garbage reset_day / bool-as-int.
+    refreshed_payload = _wan_payload(
+        usage={
+            "wan-uuid-1": {
+                "totalDownload": 900_000_000_000,
+                "totalUpload": 334_567_890_123,
+            },
+            "wan-uuid-3": {
+                "totalDownload": True,
+                "totalUpload": "not-a-number",
+            },
+        },
+        data_plan={
+            "wanConfs": {
+                "wan-uuid-1": {
+                    "enable": True,
+                    "total": 1_000_000_000_000,
+                    "date": True,
+                },
+                "wan-uuid-2": {
+                    "enable": False,
+                    "total": 2_000_000_000_000,
+                    "date": 12,
+                },
+            }
+        },
+    )
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(side_effect=[initial_payload, refreshed_payload]),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+
+        # D1 usage sensors for wan-uuid-1
+        dl_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_usage_download_sensor"
+        )
+        assert dl_1.name == "Firewalla ISP Primary downloaded this month"
+        assert dl_1.state == "750000000000"
+        assert dl_1.attributes["device_class"] == "data_size"
+        assert dl_1.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+        assert dl_1.attributes["state_class"] == "total_increasing"
+        assert registry.async_get(dl_1.entity_id).entity_category is None  # type: ignore[union-attr]
+
+        ul_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_usage_upload_sensor"
+        )
+        assert ul_1.name == "Firewalla ISP Primary uploaded this month"
+        assert ul_1.state == "250000000000"
+        assert ul_1.attributes["device_class"] == "data_size"
+        assert ul_1.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+        assert ul_1.attributes["state_class"] == "total_increasing"
+
+        tot_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_usage_total_sensor"
+        )
+        assert tot_1.name == "Firewalla ISP Primary data used this month"
+        assert tot_1.state == "1000000000000"
+        assert tot_1.attributes["device_class"] == "data_size"
+        assert tot_1.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+        assert tot_1.attributes["state_class"] == "total_increasing"
+
+        # D1 partial/bool-as-int handling on wan-uuid-3: string "4096" works,
+        # bool True -> None.
+        dl_3 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-3_usage_download_sensor"
+        )
+        ul_3 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-3_usage_upload_sensor"
+        )
+        tot_3 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-3_usage_total_sensor"
+        )
+        assert dl_3.state == "4096"
+        assert ul_3.state == STATE_UNKNOWN
+        assert tot_3.state == "4096"
+
+        # D2 data plan sensors for enabled plans with positive total
+        plan_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_data_plan_sensor"
+        )
+        assert plan_1.name == "Firewalla ISP Primary data plan"
+        assert plan_1.state == "1000000000000"
+        assert plan_1.attributes["device_class"] == "data_size"
+        assert plan_1.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+        assert plan_1.attributes[ATTR_WAN_DATA_PLAN_RESET_DAY] == 1
+        assert (
+            registry.async_get(plan_1.entity_id).entity_category  # type: ignore[union-attr]
+            == EntityCategory.DIAGNOSTIC
+        )
+
+        used_1 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-1_data_plan_used_sensor"
+        )
+        assert used_1.name == "Firewalla ISP Primary data plan used"
+        assert float(used_1.state) == pytest.approx(100.0)
+        assert used_1.attributes["unit_of_measurement"] == PERCENTAGE
+        assert used_1.attributes["state_class"] == "measurement"
+        assert registry.async_get(used_1.entity_id).entity_category is None  # type: ignore[union-attr]
+
+        plan_2 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-2_data_plan_sensor"
+        )
+        used_2 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-2_data_plan_used_sensor"
+        )
+        assert plan_2.state == "2000000000000"
+        assert plan_2.attributes[ATTR_WAN_DATA_PLAN_RESET_DAY] == 12
+        # 2.25 TB / 2.0 TB = 112.5% (> 100%)
+        assert float(used_2.state) == pytest.approx(112.5)
+
+        # Disabled / zero-total plans create no entities
+        for skipped_uuid in ("wan-uuid-3", "wan-uuid-4"):
+            assert (
+                registry.async_get_entity_id(
+                    "sensor",
+                    DOMAIN,
+                    f"{entry.entry_id}_wan_{skipped_uuid}_data_plan_sensor",
+                )
+                is None
+            )
+            assert (
+                registry.async_get_entity_id(
+                    "sensor",
+                    DOMAIN,
+                    f"{entry.entry_id}_wan_{skipped_uuid}_data_plan_used_sensor",
+                )
+                is None
+            )
+
+        # Refresh: >100% rounding, missing usage -> unknown, disabled plan -> unknown.
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        assert hass.states.get(used_1.entity_id).state == "123.5"  # type: ignore[union-attr]
+        assert (
+            hass.states.get(plan_1.entity_id).attributes[ATTR_WAN_DATA_PLAN_RESET_DAY]  # type: ignore[union-attr]
+            is None
+        )
+        assert hass.states.get(plan_2.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+        assert hass.states.get(used_2.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+        assert hass.states.get(dl_3.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+        assert hass.states.get(tot_3.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+
+        dl_2 = _state_for_unique_suffix(
+            hass, "sensor", "_wan_wan-uuid-2_usage_download_sensor"
+        )
+        assert dl_2.state == STATE_UNKNOWN
+
+        # Reconcilers must keep every new WAN usage and data-plan sensor
+        im = entry.runtime_data.integration_manager
+        await im.async_reconcile_ap_entities(())
+        await im.async_reconcile_speed_test_sensor_entities(())
+        await im.async_reconcile_ssid_entities(())
+        await im.async_reconcile_network_entities(())
+
+        for kept_id in (
+            dl_1.entity_id,
+            ul_1.entity_id,
+            tot_1.entity_id,
+            dl_2.entity_id,
+            dl_3.entity_id,
+            plan_1.entity_id,
+            used_1.entity_id,
+            plan_2.entity_id,
+            used_2.entity_id,
+        ):
+            assert registry.async_get(kept_id) is not None
+
+
+async def test_wan_data_plan_top_level_ignored_and_garbage_shapes(
+    hass: HomeAssistant,
+) -> None:
+    """Test D2 ignores top-level dataUsagePlan fields and garbage wanConfs."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-plan-garbage",
+        title="Firewalla (192.0.2.2)",
+        data={
+            CONF_LICENSE: "license-plan-garbage",
+            CONF_HOST: "192.0.2.2",
+            CONF_GID: "gid-garbage",
+            CONF_EID: "eid-garbage",
+            CONF_AID: "aid-garbage",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "dataUsagePlan": {
+            "enable": True,
+            "total": 1_000_000_000_000,
+            "date": 1,
+            "wanConfs": {
+                "wan-bool-total": {"enable": True, "total": True, "date": 1},
+                "wan-neg-total": {"enable": True, "total": -100, "date": 1},
+                "wan-bad-conf": "not-a-dict",
+            },
+        },
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    assert not any(
+        "_data_plan" in e.unique_id
+        for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    )
+
+
+async def test_new_hosts_sensors_counts_ordering_cap_and_reconcile(
+    hass: HomeAssistant,
+) -> None:
+    """Test D4 new-hosts sensors: windows, ms/str/bool, ordering, cap, reconcile."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-new-hosts",
+        title="Firewalla (192.0.2.3)",
+        data={
+            CONF_LICENSE: "license-new-hosts",
+            CONF_HOST: "192.0.2.3",
+            CONF_GID: "gid-new-hosts",
+            CONF_EID: "eid-new-hosts",
+            CONF_AID: "aid-new-hosts",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    reference_at = 1_700_000_000
+    hosts: list[dict[str, object]] = [
+        # Router host sets activity_basis().reference_at, no firstFound
+        {
+            "mac": "02:00:00:00:00:01",
+            "name": "Firewalla",
+            "lastActive": reference_at,
+        },
+        # Ahead of reference_at (no lower bound -> counts and sorts first)
+        {
+            "mac": "02:00:00:00:01:01",
+            "name": "Future Host",
+            "firstFound": reference_at + 120,
+        },
+        # Millisecond firstFound within 24 h
+        {
+            "mac": "02:00:00:00:01:02",
+            "name": "Millis Host",
+            "firstFound": (reference_at - 1_000) * 1000,
+        },
+        # Numeric string firstFound within 24 h
+        {
+            "mac": "02:00:00:00:01:03",
+            "name": "String Host",
+            "firstFound": str(reference_at - 2_000),
+        },
+        # Unnamed host -> falls back to MAC in hosts attribute
+        {
+            "mac": "02:00:00:00:01:04",
+            "firstFound": reference_at - 3_000,
+        },
+    ]
+
+    # Add 19 more hosts inside 24 h so 24h total = 23 (> 20 cap)
+    for idx in range(19):
+        hosts.append(
+            {
+                "mac": f"02:00:00:00:02:{idx:02x}",
+                "name": f"Recent {idx:02d}",
+                "firstFound": reference_at - 4_000 - idx,
+            }
+        )
+
+    # Exact 24 h boundary -> counts in 24 h AND 7 days (24h total = 24)
+    hosts.append(
+        {
+            "mac": "02:00:00:00:03:01",
+            "name": "Exact 24h Boundary",
+            "firstFound": reference_at - 86_400,
+        }
+    )
+    # Just past 24 h -> 7 days only
+    hosts.append(
+        {
+            "mac": "02:00:00:00:03:02",
+            "name": "Week Host",
+            "firstFound": reference_at - 86_401,
+        }
+    )
+    # Exact 7 d boundary -> 7 days only
+    hosts.append(
+        {
+            "mac": "02:00:00:00:03:03",
+            "name": "Exact 7d Boundary",
+            "firstFound": reference_at - 604_800,
+        }
+    )
+    # Past 7 d -> neither
+    hosts.append(
+        {
+            "mac": "02:00:00:00:03:04",
+            "name": "Old Host",
+            "firstFound": reference_at - 604_801,
+        }
+    )
+    # Garbage / sentinel shapes -> ignored
+    hosts.extend(
+        [
+            {"mac": "02:00:00:00:04:01", "name": "Bool True", "firstFound": True},
+            {"mac": "02:00:00:00:04:02", "name": "Bool False", "firstFound": False},
+            {"mac": "02:00:00:00:04:03", "name": "Bad String", "firstFound": "nope"},
+            {"mac": "02:00:00:00:04:04", "name": "Zero", "firstFound": 0},
+            {"mac": "02:00:00:00:04:05", "name": "Negative", "firstFound": -5},
+        ]
+    )
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": hosts,
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+
+        s_24h = _state_for_unique_suffix(hass, "sensor", "_new_hosts_24h_sensor")
+        assert s_24h.name == "Firewalla New hosts (24 h)"
+        assert s_24h.state == "24"
+        assert s_24h.attributes.get("unit_of_measurement") is None
+        assert s_24h.attributes.get("device_class") is None
+        assert s_24h.attributes["state_class"] == "measurement"
+        assert registry.async_get(s_24h.entity_id).entity_category is None  # type: ignore[union-attr]
+        hosts_24h = s_24h.attributes[ATTR_NEW_HOSTS]
+        assert len(hosts_24h) == 20
+        assert hosts_24h[:5] == [
+            "Future Host",
+            "Millis Host",
+            "String Host",
+            "02:00:00:00:01:04",
+            "Recent 00",
+        ]
+        assert hosts_24h[-1] == "Recent 15"
+
+        s_7d = _state_for_unique_suffix(hass, "sensor", "_new_hosts_7d_sensor")
+        assert s_7d.name == "Firewalla New hosts (7 days)"
+        assert s_7d.state == "26"
+        assert s_7d.attributes.get("unit_of_measurement") is None
+        assert s_7d.attributes.get("device_class") is None
+        assert s_7d.attributes["state_class"] == "measurement"
+        assert registry.async_get(s_7d.entity_id).entity_category is None  # type: ignore[union-attr]
+        hosts_7d = s_7d.attributes[ATTR_NEW_HOSTS]
+        assert len(hosts_7d) == 20
+        assert hosts_7d == hosts_24h
+
+        # Reconcilers must keep both new-host sensors
+        im = entry.runtime_data.integration_manager
+        await im.async_reconcile_ap_entities(())
+        await im.async_reconcile_speed_test_sensor_entities(())
+        await im.async_reconcile_ssid_entities(())
+        await im.async_reconcile_network_entities(())
+        assert registry.async_get(s_24h.entity_id) is not None
+        assert registry.async_get(s_7d.entity_id) is not None
+
+
+async def test_new_hosts_sensors_unknown_without_reference_activity(
+    hass: HomeAssistant,
+) -> None:
+    """Test D4 reports unknown when activity_basis().reference_at is None."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-new-hosts-no-ref",
+        title="Firewalla (192.0.2.4)",
+        data={
+            CONF_LICENSE: "license-new-hosts-no-ref",
+            CONF_HOST: "192.0.2.4",
+            CONF_GID: "gid-no-ref",
+            CONF_EID: "eid-no-ref",
+            CONF_AID: "aid-no-ref",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    # No host carries lastActive -> reference_at is None even though firstFound is set.
+    no_ref_payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [
+            {
+                "mac": "02:00:00:00:00:01",
+                "name": "Firewalla",
+                "firstFound": 1_700_000_000,
+            }
+        ],
+    }
+    # Refresh adds lastActive on router, with no hosts having firstFound -> 0 and [].
+    with_ref_empty_payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [
+            {
+                "mac": "02:00:00:00:00:01",
+                "name": "Firewalla",
+                "lastActive": 1_700_000_000,
+            }
+        ],
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(side_effect=[no_ref_payload, with_ref_empty_payload]),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        s_24h = _state_for_unique_suffix(hass, "sensor", "_new_hosts_24h_sensor")
+        s_7d = _state_for_unique_suffix(hass, "sensor", "_new_hosts_7d_sensor")
+        assert s_24h.state == STATE_UNKNOWN
+        assert s_24h.attributes[ATTR_NEW_HOSTS] is None
+        assert s_7d.state == STATE_UNKNOWN
+        assert s_7d.attributes[ATTR_NEW_HOSTS] is None
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        s_24h = hass.states.get(s_24h.entity_id)  # type: ignore[assignment]
+        s_7d = hass.states.get(s_7d.entity_id)  # type: ignore[assignment]
+        assert s_24h.state == "0"
+        assert s_24h.attributes[ATTR_NEW_HOSTS] == []
+        assert s_7d.state == "0"
+        assert s_7d.attributes[ATTR_NEW_HOSTS] == []
+
+
+async def test_security_sensors_values_caps_and_reconcilers(
+    hass: HomeAssistant,
+) -> None:
+    """Test D3 security sensors: weak passwords, blocks (today), UPnP, reconcilers."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-security",
+        title="Firewalla (192.0.2.5)",
+        data={
+            CONF_LICENSE: "license-security",
+            CONF_HOST: "192.0.2.5",
+            CONF_GID: "gid-security",
+            CONF_EID: "eid-security",
+            CONF_AID: "aid-security",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    hosts: list[dict[str, object]] = [
+        {"mac": "02:00:00:00:00:01", "name": "Firewalla", "ip": "192.0.2.1"},
+        {"mac": "02:00:00:00:01:01", "name": "NAS Box", "ip": "192.0.2.10"},
+        {"mac": "02:00:00:00:01:02", "name": "Printer", "ip": "192.0.2.11"},
+    ]
+    for idx in range(20):
+        hosts.append(
+            {
+                "mac": f"02:00:00:00:02:{idx:02x}",
+                "name": f"Device {idx:02d}",
+                "ip": f"192.0.2.{20 + idx}",
+            }
+        )
+
+    weak_results: list[dict[str, object]] = [
+        # Resolved via IP
+        {"host": "192.0.2.10", "result": [{"port": 22}], "ts": 1_700_001_000},
+        # Resolved via MAC (case-insensitive)
+        {"host": "02:00:00:00:01:02", "result": [{"port": 80}], "ts": 1_700_001_001},
+        # Unmatched raw host identifier
+        {"host": "198.51.100.99", "result": [{"port": 23}], "ts": 1_700_001_002},
+        # Empty result -> scanned but not weak
+        {"host": "192.0.2.1", "result": [], "ts": 1_700_001_003},
+    ]
+    # Add 19 more weak hosts so total weak = 22 (> 20 cap) and scanned = 23
+    for idx in range(19):
+        weak_results.append(
+            {
+                "host": f"192.0.2.{20 + idx}",
+                "result": [{"port": 21}],
+                "ts": 1_700_001_010 + idx,
+            }
+        )
+
+    upnp_entries: list[dict[str, object]] = [
+        # Disabled entry -> ignored
+        {
+            "protocol": "tcp",
+            "enabled": False,
+            "description": "Disabled rule",
+            "public": {"port": 9999},
+            "private": {"host": "192.0.2.99", "port": 9999},
+        }
+    ]
+    # Add 22 enabled UPnP entries (> 20 cap)
+    for idx in range(22):
+        upnp_entries.append(
+            {
+                "protocol": "udp" if idx % 2 else "tcp",
+                "enabled": True,
+                "description": f"Service {idx:02d}",
+                "public": {"port": 50000 + idx},
+                "private": {"host": f"192.0.2.{50 + idx}", "port": 8000 + idx},
+            }
+        )
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": hosts,
+        "weakPasswordScanResult": {
+            "lastCompletedScanTs": 1_700_002_000,
+            "tasks": {
+                "task-old": {
+                    "state": "complete",
+                    "ts": 1_700_000_000,
+                    "ets": 1_700_000_100,
+                    "results": [{"host": "192.0.2.1", "result": [{"port": 22}]}],
+                },
+                "task-newest": {
+                    "state": "complete",
+                    "ts": 1_700_001_000,
+                    "ets": 1_700_002_000,
+                    "results": weak_results,
+                },
+                "task-running": {
+                    "state": "running",
+                    "ts": 1_700_003_000,
+                    "ets": 1_700_003_500,
+                    "results": [],
+                },
+            },
+        },
+        "recentBlockStatsAggr": [
+            {
+                "ts": 1_700_000_000,
+                "du": 86400,
+                "blockStats": [{"key": "old", "destCnt": 999, "deviceCnt": 99}],
+            },
+            {
+                "ts": 1_700_086_400,
+                "du": 86400,
+                "blockStats": [
+                    {"key": "ad", "destCnt": "12", "deviceCnt": 4},
+                    {"key": "intel", "destCnt": 5, "deviceCnt": "7"},
+                    {"key": "bad_bool", "destCnt": True, "deviceCnt": True},
+                ],
+            },
+        ],
+        "dailyInboundBlockStats": [
+            {
+                "ts": 1_700_000_000,
+                "countryCnt": 1,
+                "records": [{"country": "ZZ", "cnt": 999}],
+            },
+            {
+                "ts": 1_700_086_400,
+                "countryCnt": "6",
+                "records": [
+                    {"country": "US", "cnt": 10},
+                    {"country": "DE", "cnt": "25"},
+                    {"country": "FR", "cnt": 5},
+                    {"country": "JP", "cnt": 30},
+                    {"country": "GB", "cnt": 15},
+                    {"country": "CA", "cnt": 2},
+                    {"country": "XX", "cnt": True},
+                ],
+            },
+        ],
+        "scan": {"upnp": upnp_entries},
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+
+        # D3a: Weak passwords
+        s_weak = _state_for_unique_suffix(hass, "sensor", "_weak_passwords_sensor")
+        assert s_weak.name == "Firewalla Weak passwords"
+        assert s_weak.state == "22"
+        assert s_weak.attributes.get("unit_of_measurement") is None
+        assert s_weak.attributes.get("device_class") is None
+        assert s_weak.attributes["state_class"] == "measurement"
+        assert registry.async_get(s_weak.entity_id).entity_category is None  # type: ignore[union-attr]
+        assert s_weak.attributes[ATTR_WEAK_PASSWORDS_HOSTS_SCANNED] == 23
+        weak_hosts = s_weak.attributes[ATTR_WEAK_PASSWORDS_WEAK_HOSTS]
+        assert len(weak_hosts) == 20
+        assert weak_hosts[:4] == ["NAS Box", "Printer", "198.51.100.99", "Device 00"]
+
+        # D3b: Last weak-password scan
+        s_scan = _state_for_unique_suffix(
+            hass, "sensor", "_last_weak_password_scan_sensor"
+        )
+        assert s_scan.name == "Firewalla Last weak-password scan"
+        assert s_scan.state == datetime.fromtimestamp(1_700_002_000, tz=UTC).isoformat()
+        assert s_scan.attributes["device_class"] == "timestamp"
+        assert s_scan.attributes.get("state_class") is None
+        assert (
+            registry.async_get(s_scan.entity_id).entity_category  # type: ignore[union-attr]
+            == EntityCategory.DIAGNOSTIC
+        )
+
+        # D3c: Blocked destinations today
+        s_dest = _state_for_unique_suffix(
+            hass, "sensor", "_blocked_destinations_today_sensor"
+        )
+        assert s_dest.name == "Firewalla Blocked destinations today"
+        assert s_dest.state == "17"
+        assert s_dest.attributes.get("unit_of_measurement") is None
+        assert s_dest.attributes.get("device_class") is None
+        assert s_dest.attributes["state_class"] == "measurement"
+        assert registry.async_get(s_dest.entity_id).entity_category is None  # type: ignore[union-attr]
+        assert s_dest.attributes[ATTR_BLOCKED_DESTINATIONS_HOST_COUNT] == 7
+        assert s_dest.attributes[ATTR_BLOCKED_DESTINATIONS_BY_CATEGORY] == {
+            "ad": {"destinations": 12, "host_count": 4},
+            "intel": {"destinations": 5, "host_count": 7},
+            "bad_bool": {"destinations": 0, "host_count": None},
+        }
+        assert (
+            s_dest.attributes[ATTR_BLOCKED_WINDOW_START]
+            == datetime.fromtimestamp(1_700_086_400, tz=UTC).isoformat()
+        )
+
+        # D3d: Blocked inbound today
+        s_inbound = _state_for_unique_suffix(
+            hass, "sensor", "_blocked_inbound_today_sensor"
+        )
+        assert s_inbound.name == "Firewalla Blocked inbound today"
+        assert s_inbound.state == "87"
+        assert s_inbound.attributes.get("unit_of_measurement") is None
+        assert s_inbound.attributes.get("device_class") is None
+        assert s_inbound.attributes["state_class"] == "measurement"
+        assert registry.async_get(s_inbound.entity_id).entity_category is None  # type: ignore[union-attr]
+        assert s_inbound.attributes[ATTR_BLOCKED_INBOUND_REGION_COUNT] == 6
+        assert s_inbound.attributes[ATTR_BLOCKED_INBOUND_TOP_REGIONS] == [
+            {"region": "JP", "count": 30},
+            {"region": "DE", "count": 25},
+            {"region": "GB", "count": 15},
+            {"region": "US", "count": 10},
+            {"region": "FR", "count": 5},
+        ]
+        assert (
+            s_inbound.attributes[ATTR_BLOCKED_WINDOW_START]
+            == datetime.fromtimestamp(1_700_086_400, tz=UTC).isoformat()
+        )
+
+        # D3e: UPnP mappings
+        s_upnp = _state_for_unique_suffix(hass, "sensor", "_upnp_mappings_sensor")
+        assert s_upnp.name == "Firewalla UPnP mappings"
+        assert s_upnp.state == "22"
+        assert s_upnp.attributes.get("unit_of_measurement") is None
+        assert s_upnp.attributes.get("device_class") is None
+        assert s_upnp.attributes["state_class"] == "measurement"
+        assert registry.async_get(s_upnp.entity_id).entity_category is None  # type: ignore[union-attr]
+        mappings = s_upnp.attributes[ATTR_UPNP_MAPPINGS]
+        assert len(mappings) == 20
+        assert mappings[0] == {
+            "protocol": "tcp",
+            "public_port": 50000,
+            "private_ip": "192.0.2.50",
+            "private_port": 8000,
+            "description": "Service 00",
+        }
+
+        # Reconcilers must keep all 5 D3 security sensors
+        im = entry.runtime_data.integration_manager
+        await im.async_reconcile_ap_entities(())
+        await im.async_reconcile_speed_test_sensor_entities(())
+        await im.async_reconcile_ssid_entities(())
+        await im.async_reconcile_network_entities(())
+        for entity_state in (s_weak, s_scan, s_dest, s_inbound, s_upnp):
+            assert registry.async_get(entity_state.entity_id) is not None
+
+
+async def test_security_sensors_missing_and_garbage_shapes(
+    hass: HomeAssistant,
+) -> None:
+    """Test D3 security sensors handle missing/garbage shapes and empty updates."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-security-garbage",
+        title="Firewalla (192.0.2.6)",
+        data={
+            CONF_LICENSE: "license-security-garbage",
+            CONF_HOST: "192.0.2.6",
+            CONF_GID: "gid-sec-garbage",
+            CONF_EID: "eid-sec-garbage",
+            CONF_AID: "aid-sec-garbage",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    garbage_payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "weakPasswordScanResult": {
+            "lastCompletedScanTs": True,
+            "tasks": {
+                "task-1": {"state": "running", "ets": 1_700_000_000, "results": []},
+                "task-2": {"state": "complete", "ets": 1_700_000_100, "results": "bad"},
+            },
+        },
+        "recentBlockStatsAggr": [
+            {"ts": True, "blockStats": []},
+            {"ts": 1_700_000_000, "blockStats": "bad"},
+        ],
+        "dailyInboundBlockStats": [{"ts": 1_700_000_000, "records": "bad"}],
+        "scan": {"upnp": "not-a-list"},
+    }
+
+    empty_valid_payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "weakPasswordScanResult": {
+            "lastCompletedScanTs": 1_700_005_000_000,
+            "tasks": {
+                "task-ok": {"state": "complete", "results": []},
+            },
+        },
+        "recentBlockStatsAggr": [{"ts": 1_700_086_400_000, "blockStats": []}],
+        "dailyInboundBlockStats": [
+            {"ts": 1_700_086_400_000, "countryCnt": 0, "records": []}
+        ],
+        "scan": {"upnp": []},
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(side_effect=[garbage_payload, empty_valid_payload]),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        s_weak = _state_for_unique_suffix(hass, "sensor", "_weak_passwords_sensor")
+        s_scan = _state_for_unique_suffix(
+            hass, "sensor", "_last_weak_password_scan_sensor"
+        )
+        s_dest = _state_for_unique_suffix(
+            hass, "sensor", "_blocked_destinations_today_sensor"
+        )
+        s_inbound = _state_for_unique_suffix(
+            hass, "sensor", "_blocked_inbound_today_sensor"
+        )
+        s_upnp = _state_for_unique_suffix(hass, "sensor", "_upnp_mappings_sensor")
+
+        for state_obj in (s_weak, s_scan, s_dest, s_inbound, s_upnp):
+            assert state_obj.state == STATE_UNKNOWN
+
+        assert s_weak.attributes[ATTR_WEAK_PASSWORDS_HOSTS_SCANNED] is None
+        assert s_weak.attributes[ATTR_WEAK_PASSWORDS_WEAK_HOSTS] is None
+        assert s_dest.attributes[ATTR_BLOCKED_DESTINATIONS_HOST_COUNT] is None
+        assert s_dest.attributes[ATTR_BLOCKED_DESTINATIONS_BY_CATEGORY] is None
+        assert s_dest.attributes[ATTR_BLOCKED_WINDOW_START] is None
+        assert s_inbound.attributes[ATTR_BLOCKED_INBOUND_REGION_COUNT] is None
+        assert s_inbound.attributes[ATTR_BLOCKED_INBOUND_TOP_REGIONS] is None
+        assert s_inbound.attributes[ATTR_BLOCKED_WINDOW_START] is None
+        assert s_upnp.attributes[ATTR_UPNP_MAPPINGS] is None
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        s_weak = hass.states.get(s_weak.entity_id)  # type: ignore[assignment]
+        s_scan = hass.states.get(s_scan.entity_id)  # type: ignore[assignment]
+        s_dest = hass.states.get(s_dest.entity_id)  # type: ignore[assignment]
+        s_inbound = hass.states.get(s_inbound.entity_id)  # type: ignore[assignment]
+        s_upnp = hass.states.get(s_upnp.entity_id)  # type: ignore[assignment]
+
+        assert s_weak.state == "0"
+        assert s_weak.attributes[ATTR_WEAK_PASSWORDS_HOSTS_SCANNED] == 0
+        assert s_weak.attributes[ATTR_WEAK_PASSWORDS_WEAK_HOSTS] == []
+        assert s_scan.state == datetime.fromtimestamp(1_700_005_000, tz=UTC).isoformat()
+        assert s_dest.state == "0"
+        assert s_dest.attributes[ATTR_BLOCKED_DESTINATIONS_HOST_COUNT] == 0
+        assert s_dest.attributes[ATTR_BLOCKED_DESTINATIONS_BY_CATEGORY] == {}
+        assert (
+            s_dest.attributes[ATTR_BLOCKED_WINDOW_START]
+            == datetime.fromtimestamp(1_700_086_400, tz=UTC).isoformat()
+        )
+        assert s_inbound.state == "0"
+        assert s_inbound.attributes[ATTR_BLOCKED_INBOUND_REGION_COUNT] == 0
+        assert s_inbound.attributes[ATTR_BLOCKED_INBOUND_TOP_REGIONS] == []
+        assert s_upnp.state == "0"
+        assert s_upnp.attributes[ATTR_UPNP_MAPPINGS] == []
+
+
+async def test_ap_diagnostic_timestamp_sensors_and_reconcile(
+    hass: HomeAssistant,
+) -> None:
+    """Test D6: AP diagnostic timestamps (sec/ms, garbage, AP-only, reconcile)."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-ap-timestamps",
+        title="Firewalla (192.0.2.7)",
+        data={
+            CONF_LICENSE: "license-ap-timestamps",
+            CONF_HOST: "192.0.2.7",
+            CONF_GID: "gid-ap-ts",
+            CONF_EID: "eid-ap-ts",
+            CONF_AID: "aid-ap-ts",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                    "02:00:00:00:01:02": {
+                        "model": "fwap-C",
+                        "sysConfig": {"name": "Office AP"},
+                    },
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Desk Switch"},
+                    },
+                }
+            }
+        },
+        "assets": {
+            "02:00:00:00:01:01": {
+                "imageLastUpdateTs": 1_700_000_000,
+                "lastConfigApplyTs": 1_700_010_000_000,
+            },
+            "02:00:00:00:01:02": {
+                "imageLastUpdateTs": True,
+                "lastConfigApplyTs": "bad",
+            },
+            "02:00:00:00:02:01": {
+                "imageLastUpdateTs": 1_700_000_000,
+                "lastConfigApplyTs": 1_700_010_000,
+            },
+        },
+    }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(return_value=payload),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+
+        s_fw_1 = _state_for_unique_suffix(
+            hass, "sensor", "_ap_02:00:00:00:01:01_last_firmware_update_sensor"
+        )
+        assert s_fw_1.name == "Lab AP Last firmware update"
+        assert s_fw_1.state == datetime.fromtimestamp(1_700_000_000, tz=UTC).isoformat()
+        assert s_fw_1.attributes["device_class"] == "timestamp"
+        assert s_fw_1.attributes.get("state_class") is None
+        assert (
+            registry.async_get(s_fw_1.entity_id).entity_category  # type: ignore[union-attr]
+            == EntityCategory.DIAGNOSTIC
+        )
+
+        s_cfg_1 = _state_for_unique_suffix(
+            hass, "sensor", "_ap_02:00:00:00:01:01_last_config_applied_sensor"
+        )
+        assert s_cfg_1.name == "Lab AP Last config applied"
+        assert (
+            s_cfg_1.state == datetime.fromtimestamp(1_700_010_000, tz=UTC).isoformat()
+        )
+        assert s_cfg_1.attributes["device_class"] == "timestamp"
+        assert (
+            registry.async_get(s_cfg_1.entity_id).entity_category  # type: ignore[union-attr]
+            == EntityCategory.DIAGNOSTIC
+        )
+
+        # Garbage values -> unknown
+        s_fw_2 = _state_for_unique_suffix(
+            hass, "sensor", "_ap_02:00:00:00:01:02_last_firmware_update_sensor"
+        )
+        s_cfg_2 = _state_for_unique_suffix(
+            hass, "sensor", "_ap_02:00:00:00:01:02_last_config_applied_sensor"
+        )
+        assert s_fw_2.state == STATE_UNKNOWN
+        assert s_cfg_2.state == STATE_UNKNOWN
+
+        # Switches must not receive AP timestamp sensors
+        assert not any(
+            "_ap_02:00:00:00:02:01_last_" in e.unique_id
+            for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+        )
+
+        # Reconciler keeps AP timestamp sensors for APs and removes for removed APs
+        im = entry.runtime_data.integration_manager
+        await im.async_reconcile_ap_entities(
+            ("02:00:00:00:01:01", "02:00:00:00:01:02", "02:00:00:00:02:01")
+        )
+        assert registry.async_get(s_fw_1.entity_id) is not None
+        assert registry.async_get(s_cfg_1.entity_id) is not None
+        await im.async_reconcile_ap_entities(("02:00:00:00:01:01",))
+        assert registry.async_get(s_fw_1.entity_id) is not None
+        assert registry.async_get(s_fw_2.entity_id) is None

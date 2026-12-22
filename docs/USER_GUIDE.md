@@ -589,6 +589,8 @@ It currently exposes:
   diagnostic link-drop and error counters)
 - WAN-scoped speed-test download, upload, and latency sensors
 - WAN-scoped internet-quality ping latency and packet-loss sensors
+- WAN-scoped monthly data usage sensors (`downloaded`, `uploaded`, `data used`) and enabled data-plan limit and percentage-used sensors
+- security and host discovery sensors (`Weak passwords`, `Last weak-password scan`, `Blocked destinations today`, `Blocked inbound today`, `UPnP mappings`, `New hosts (24 h)`, `New hosts (7 days)`)
 - a diagnostic `Sync runtime` button
 - per-network status binary sensors (LAN, VLAN, VPN, WAN)
 - per-SSID status binary sensors, toggle switches, and disabled-by-default client
@@ -612,6 +614,9 @@ The system-status entity exposes stable attributes such as:
   `storm_control`, `flow_control`, `lldp_enabled`, `wifi_auto_steer`,
   `wifi_auto_optimize`, `wifi_dfs_channels`; `null` when `globalSysConfig` is
   absent)
+- appliance DNS-over-HTTPS, Safe Search, support, and update settings (`doh_servers`,
+  `doh_kill_switch`, `safe_search`, `remote_support`, `release_type`,
+  `auto_upgrade`; `null` when absent from the payload)
 - `runtime_data_updated_at` showing when the current runtime snapshot was last
   refreshed successfully
 
@@ -733,6 +738,64 @@ Internet Quality monitoring, sampled every 15 minutes against a ping target
 
 These sensors are always created per WAN (like the speed-test sensors) and can
 be disabled per-entity in Home Assistant if you do not want them.
+
+### WAN-scoped monthly usage and data-plan sensors
+
+For each WAN present in `monthlyDataUsageOnWans` at setup, the integration
+exposes three `total_increasing` byte sensors (device class `data_size`):
+
+- **`<WAN> downloaded this month`** (`B`)
+- **`<WAN> uploaded this month`** (`B`)
+- **`<WAN> data used this month`** (`B`, `download + upload`)
+
+When a WAN also has an enabled monthly cap with a positive limit in
+`dataUsagePlan.wanConfs`, the integration exposes two additional sensors:
+
+- **`<WAN> data plan`** (`B`, diagnostic) — configured monthly cap, with a
+  `reset_day` attribute for the day of month the cycle resets
+- **`<WAN> data plan used`** (`%`, measurement, 1 decimal place) — computed as
+  `(download + upload) / total * 100`, which can exceed `100%` if usage passes
+  the cap
+
+> Note on **data plan math**: `<WAN> data plan used` assumes Firewalla counts
+> combined `download + upload` bytes against the monthly data-plan cap. Compare
+> the reported percentage with the Firewalla app's data-plan screen for your
+> box to confirm whether your plan counts combined traffic or download only.
+
+### Security and host-discovery sensors
+
+The main Firewalla device exposes router-level security and host-discovery
+sensors from the local runtime payload (each reports `unknown` when its backing
+payload section is absent or malformed):
+
+- **`Weak passwords`** (`measurement`) — count of hosts with non-empty findings
+  in the newest completed task (`state == "complete"`, highest `ets`), with
+  `hosts_scanned` and `weak_hosts` (resolved host display names, capped at 20)
+- **`Last weak-password scan`** (`timestamp`, diagnostic) — completion timestamp
+  from `lastCompletedScanTs`
+- **`Blocked destinations today`** (`measurement`) — sum of `destCnt` across
+  categories in the newest `recentBlockStatsAggr` entry (counting since
+  midnight, box time, and resetting daily), with `host_count` (max
+  `deviceCnt`), `by_category` (`{key: {destinations, host_count}}`), and
+  `window_start`
+- **`Blocked inbound today`** (`measurement`) — sum of `records[].cnt` in the
+  newest `dailyInboundBlockStats` entry (counting since midnight, box time, and
+  resetting daily), with `region_count` (`countryCnt`), `top_regions` (top 5 by
+  count as `{"region": ..., "count": ...}`), and `window_start`
+- **`UPnP mappings`** (`measurement`) — count of enabled entries in `scan.upnp`,
+  with `mappings` (list of `{protocol, public_port, private_ip, private_port,
+  description}`, capped at 20)
+- **`New hosts (24 h)`** and **`New hosts (7 days)`** (`measurement`) — count
+  of hosts whose `firstFound` timestamp falls within 24 hours or 7 days of the
+  runtime snapshot's `activity_reference_at`, with a `hosts` attribute listing
+  the newest host display names (newest first, capped at 20)
+
+> Note on **blocked counts**: `Blocked destinations today` sums `destCnt` from
+> the newest `recentBlockStatsAggr` rollup, and `Blocked inbound today` sums
+> `records[].cnt` from the newest `dailyInboundBlockStats` rollup. Both count
+> since midnight (box time) and reset daily. Compare these totals with the
+> Firewalla app's blocked counts for the day, as different app views may group
+> or deduplicate flows differently.
 
 ### Sync runtime button
 
@@ -893,6 +956,8 @@ device registry (skipped if another device already owns that MAC) and exposes:
   - **Free memory** (%)
   - **Free storage** (%) — free overlayfs storage (`freeOverlayfs`)
   - **Uptime** (boot timestamp rounded to the minute)
+  - **Last firmware update** (timestamp from `imageLastUpdateTs`)
+  - **Last config applied** (timestamp from `lastConfigApplyTs`)
   - **Latency to Firewalla** (ms)
   - **Uplink MAC** — LLDP upstream neighbor MAC on the active uplink port
   - **Uplink speed** (Mbit/s of the active connected Ethernet port)

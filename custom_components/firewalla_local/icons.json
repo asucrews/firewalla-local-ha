@@ -12,6 +12,27 @@
       "alarm_count": {
         "default": "mdi:counter"
       },
+      "new_hosts_24h": {
+        "default": "mdi:lan-connect"
+      },
+      "new_hosts_7d": {
+        "default": "mdi:lan-connect"
+      },
+      "weak_passwords": {
+        "default": "mdi:lock-alert-outline"
+      },
+      "last_weak_password_scan": {
+        "default": "mdi:clock-check-outline"
+      },
+      "blocked_destinations_today": {
+        "default": "mdi:shield-off-outline"
+      },
+      "blocked_inbound_today": {
+        "default": "mdi:shield-lock-outline"
+      },
+      "upnp_mappings": {
+        "default": "mdi:lan-pending"
+      },
       "wan_speed_test_download": {
         "default": "mdi:download-network"
       },
@@ -26,6 +47,21 @@
       },
       "wan_internet_quality_packet_loss": {
         "default": "mdi:signal-off"
+      },
+      "wan_usage_download": {
+        "default": "mdi:download"
+      },
+      "wan_usage_upload": {
+        "default": "mdi:upload"
+      },
+      "wan_usage_total": {
+        "default": "mdi:swap-vertical"
+      },
+      "wan_data_plan": {
+        "default": "mdi:database-outline"
+      },
+      "wan_data_plan_used": {
+        "default": "mdi:gauge"
       },
       "system_status": {
         "default": "mdi:router-network"
@@ -74,6 +110,12 @@
       },
       "ap_uptime": {
         "default": "mdi:clock-outline"
+      },
+      "ap_last_firmware_update": {
+        "default": "mdi:update"
+      },
+      "ap_last_config_applied": {
+        "default": "mdi:cog-sync-outline"
       },
       "ap_latency": {
         "default": "mdi:timer-outline"

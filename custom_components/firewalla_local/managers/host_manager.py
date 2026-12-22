@@ -30,6 +30,7 @@ from ..utils.host_activity import (
     is_host_online,
     is_vpn_peer,
     reference_last_active,
+    select_new_hosts,
 )
 from ..utils.mac import normalize_mac_address
 from .base_manager import FirewallaBaseManager
@@ -418,3 +419,14 @@ class FirewallaHostManager(FirewallaBaseManager):
     def count_vpn_offline_devices(self) -> int:
         """Return the number of VPN peers that do not appear online."""
         return self.count_vpn_total_devices() - self.count_vpn_online_devices()
+
+    def new_hosts_in_window(
+        self, window_seconds: int
+    ) -> tuple[int, tuple[str, ...]] | None:
+        """Return ``(count, newest_host_names)`` for hosts first found in window."""
+        basis = self.activity_basis()
+        return select_new_hosts(
+            self.get_hosts(),
+            reference_activity=basis.reference_at,
+            window_seconds=window_seconds,
+        )

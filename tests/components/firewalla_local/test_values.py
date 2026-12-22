@@ -13,6 +13,7 @@ from custom_components.firewalla_local.utils.values import (
     epoch_instant,
     iso_instant,
     normalized_bool,
+    normalized_epoch_seconds,
     normalized_float,
     normalized_int,
     normalized_number,
@@ -233,3 +234,31 @@ def test_the_two_instant_forms_round_trip() -> None:
     assert iso_instant(iso) == iso
     assert epoch_instant(iso) == epoch
     assert epoch_instant(epoch) == epoch
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(1_700_000_000, 1_700_000_000.0, id="seconds_int"),
+        pytest.param(1_700_000_000.5, 1_700_000_000.5, id="seconds_float"),
+        pytest.param(" 1700000000 ", 1_700_000_000.0, id="seconds_str"),
+        pytest.param(1_000_000_000_000, 1_000_000_000_000.0, id="boundary_1e12"),
+        pytest.param(1_700_000_000_000, 1_700_000_000.0, id="ms_int"),
+        pytest.param("1700000000500", 1_700_000_000.5, id="ms_str"),
+        pytest.param(True, None, id="bool_true"),
+        pytest.param(False, None, id="bool_false"),
+        pytest.param(0, None, id="zero"),
+        pytest.param(-10, None, id="negative"),
+        pytest.param(float("nan"), None, id="nan"),
+        pytest.param(float("inf"), None, id="inf"),
+        pytest.param("not-a-number", None, id="garbage"),
+        pytest.param("", None, id="empty"),
+        pytest.param(None, None, id="none"),
+    ],
+)
+def test_normalized_epoch_seconds_handles_seconds_ms_and_garbage(
+    value: object,
+    expected: float | None,
+) -> None:
+    """Epoch timestamps scale milliseconds above 1e12 and reject sentinels/bools."""
+    assert normalized_epoch_seconds(value) == expected

@@ -45,9 +45,14 @@ report.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Final
 
 from ..const import VPN_PEER_MAC_PREFIXES
 from ..models import FirewallaHostRuntime
+
+NEW_HOST_24H_WINDOW_SECONDS: Final = 86_400
+NEW_HOST_7D_WINDOW_SECONDS: Final = 604_800
+MAX_NEW_HOST_ATTRIBUTES: Final = 20
 
 
 def is_vpn_peer(host: FirewallaHostRuntime) -> bool:
@@ -117,3 +122,30 @@ def count_online_hosts(
         )
         is True
     )
+
+
+def select_new_hosts(
+    hosts: Sequence[FirewallaHostRuntime],
+    *,
+    reference_activity: float | None,
+    window_seconds: int,
+    limit: int = MAX_NEW_HOST_ATTRIBUTES,
+) -> tuple[int, tuple[str, ...]] | None:
+    """Return ``(count, newest_host_names)`` for hosts first found within a window.
+
+    Returns ``None`` when ``reference_activity`` is ``None`` so callers publish an
+    unknown state rather than comparing against wall clock. A host counts whenever
+    ``reference_activity - first_found <= window_seconds`` (no lower bound, so a
+    ``first_found`` ahead of ``reference_activity`` still counts as new).
+    """
+    if reference_activity is None:
+        return None
+
+    matching = [
+        (host.first_found, host.host_name or host.mac, host.mac)
+        for host in hosts
+        if host.first_found is not None
+        and reference_activity - host.first_found <= window_seconds
+    ]
+    matching.sort(key=lambda item: (-item[0], item[1].casefold(), item[2]))
+    return len(matching), tuple(item[1] for item in matching[:limit])
