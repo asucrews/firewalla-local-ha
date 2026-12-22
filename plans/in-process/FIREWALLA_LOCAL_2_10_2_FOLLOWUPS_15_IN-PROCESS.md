@@ -110,4 +110,20 @@ T6 (coordinator): merge, tag, zip, release; update #15.
 
 - **T1 (D3) test env**: Fixed `/tmp/claude-1000/fw-venv-314` (Python 3.14.5, `homeassistant==2026.10.4`, `pytest-homeassistant-custom-component==0.13.375`) by constraining `habluetooth==7.1.2`, `bluetooth-auto-recovery==1.6.4`, `bleak==3.0.2`, `dbus-fast==5.0.22`, and `home-assistant-intents==2026.10.6` from Home Assistant's `package_constraints.txt`. Baseline env: `/tmp/claude-1000/fw-venv` (Python 3.13.5, `homeassistant==2026.2.3`, `pytest-homeassistant-custom-component==0.13.316`).
 
+CP1 round 1 (2026-12-22): commits eacdf94, 294bd6a, 9417811, ac6d49f, 0d9ba6a.
+- Pre-review (Sonnet): PASS. ruff and mypy clean; pytest 832 passed on HA 2026.2, 992 passed + 1 skip on HA 2026.10.4.
+- Review (Opus): APPROVED.
+- Implementer deviations accepted:
+  - refresh-time `async_reconcile_ap_devices(prune=False)`;
+  - per-port and per-band sets kept;
+  - a 2.10.1 test now passes a non-empty inventory;
+  - `async_remove_device` on 2026.10+, which behaves like `remove_config_entry_id` on a device that only this entry owns.
+- Follow-ups go to #16:
+  - contain registry errors in the refresh-time reconcile;
+  - the debug log line for a taken MAC now repeats every poll.
+- Notes only:
+  - the 2026.8–2026.9 lookup path is untested;
+  - D1 also keeps a deselected picked tracker until the next setup;
+  - band sensors can appear without a reload.
+
 ## Done
