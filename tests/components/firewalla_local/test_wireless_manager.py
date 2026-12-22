@@ -957,3 +957,82 @@ def test_switch_port_settings_deduplicates_keys_for_same_port() -> None:
     assert sw.port_settings[0].lan_uid == "net-exact"
     assert sw.port_settings[1].pvid == 5
     assert sw.port_settings[1].lan_uid == "net-005"
+
+
+def test_ap_uplink_mac_lldp_match_and_no_match_cases() -> None:
+    """Test D2 LLDP uplink MAC matches base port of activeUplink and handles misses."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "AP1"},
+                    },
+                    "02:00:00:00:01:02": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "AP2"},
+                    },
+                    "02:00:00:00:01:03": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "AP3"},
+                    },
+                    "02:00:00:00:01:04": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "AP4"},
+                    },
+                }
+            }
+        },
+        "assets": {
+            # Match eth1.48 -> port eth1, normalizes MAC formatting.
+            "02:00:00:00:01:01": {
+                "activeUplink": "eth1.48",
+                "lldp": {
+                    "entries": [
+                        {"port": "eth0", "chassis_id": "02:00:00:00:99:01"},
+                        {"port": "eth1", "chassis_id": "02-00-00-00-00-AA"},
+                    ]
+                },
+            },
+            # activeUplink without VLAN suffix also matches.
+            "02:00:00:00:01:02": {
+                "activeUplink": "eth0",
+                "lldp": {
+                    "entries": [
+                        {"port": "eth0", "chassis_id": "02:00:00:00:00:BB"},
+                    ]
+                },
+            },
+            # No matching LLDP port.
+            "02:00:00:00:01:03": {
+                "activeUplink": "eth1.48",
+                "lldp": {
+                    "entries": [
+                        {"port": "eth0", "chassis_id": "02:00:00:00:00:CC"},
+                    ]
+                },
+            },
+            # Invalid chassis_id and missing activeUplink.
+            "02:00:00:00:01:04": {
+                "activeUplink": "eth1.48",
+                "lldp": {
+                    "entries": [
+                        {"port": "eth1", "chassis_id": "not-a-mac"},
+                    ]
+                },
+            },
+        },
+    }
+
+    manager.handle_refresh(payload)
+
+    live1 = manager.get_access_point_live("02:00:00:00:01:01")
+    live2 = manager.get_access_point_live("02:00:00:00:01:02")
+    live3 = manager.get_access_point_live("02:00:00:00:01:03")
+    live4 = manager.get_access_point_live("02:00:00:00:01:04")
+    assert live1 is not None and live1.uplink_mac == "02:00:00:00:00:aa"
+    assert live2 is not None and live2.uplink_mac == "02:00:00:00:00:bb"
+    assert live3 is not None and live3.uplink_mac is None
+    assert live4 is not None and live4.uplink_mac is None

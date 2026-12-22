@@ -75,6 +75,7 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_AP_FREE_MEMORY,
     TRANS_KEY_ENTITY_SENSOR_AP_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_AP_RADIO_TEMPERATURE,
+    TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_MAC,
     TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_SPEED,
     TRANS_KEY_ENTITY_SENSOR_AP_UPTIME,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_RX_BYTES,
@@ -93,6 +94,7 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_FREE_MEMORY,
     TRANS_KEY_PURPOSE_AP_LATENCY,
     TRANS_KEY_PURPOSE_AP_RADIO_TEMPERATURE,
+    TRANS_KEY_PURPOSE_AP_UPLINK_MAC,
     TRANS_KEY_PURPOSE_AP_UPLINK_SPEED,
     TRANS_KEY_PURPOSE_AP_UPTIME,
     TRANS_KEY_PURPOSE_INTERNET_QUALITY,
@@ -165,6 +167,7 @@ async def async_setup_entry(
                 FirewallaAccessPointFreeMemorySensor(entry, ap.asset_id),
                 FirewallaAccessPointUptimeSensor(entry, ap.asset_id),
                 FirewallaAccessPointLatencySensor(entry, ap.asset_id),
+                FirewallaAccessPointUplinkMacSensor(entry, ap.asset_id),
                 FirewallaAccessPointUplinkSpeedSensor(entry, ap.asset_id),
             )
         )
@@ -976,6 +979,28 @@ class FirewallaAccessPointLatencySensor(_FirewallaAccessPointLiveSensor):
         """Return the AP latency to the Firewalla box in milliseconds."""
         live = self._ap_live
         return live.latency_ms if live is not None else None
+
+
+class FirewallaAccessPointUplinkMacSensor(_FirewallaAccessPointLiveSensor):
+    """Expose the LLDP neighbor MAC on the active uplink for one AP7 access point."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the AP uplink MAC sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="uplink_mac",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_AP_UPLINK_MAC,
+            purpose_key=TRANS_KEY_PURPOSE_AP_UPLINK_MAC,
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the formatted neighbor MAC on the active uplink, or None."""
+        live = self._ap_live
+        return live.uplink_mac if live is not None else None
 
 
 class FirewallaAccessPointUplinkSpeedSensor(_FirewallaAccessPointLiveSensor):

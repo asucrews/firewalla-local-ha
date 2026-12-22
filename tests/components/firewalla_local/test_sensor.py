@@ -2025,3 +2025,110 @@ async def test_ap_sensors_skip_switches_and_reconcile_stale_switch_entities(
             uid.startswith(f"{entry.entry_id}_ap_{non_ap_id}_")
             for uid in ap_sensor_uids
         )
+
+
+async def test_ap_uplink_mac_sensor_entity_id_match_nomatch_and_reconcile(
+    hass: HomeAssistant,
+) -> None:
+    """Test D2 AP Uplink MAC sensor: entity ID suffix, values, switches, reconcile."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                    "02:00:00:00:01:02": {
+                        "model": "fwap-C",
+                        "sysConfig": {"name": "Office AP"},
+                    },
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Core Switch"},
+                    },
+                }
+            }
+        },
+        "assets": {
+            "02:00:00:00:01:01": {
+                "activeUplink": "eth1.48",
+                "lldp": {
+                    "entries": [
+                        {"port": "eth1", "chassis_id": "02:00:00:00:00:01"},
+                    ]
+                },
+            },
+            "02:00:00:00:01:02": {
+                "activeUplink": "eth1.48",
+                "lldp": {
+                    "entries": [{"port": "eth0", "chassis_id": "02:00:00:00:00:02"}]
+                },
+            },
+        },
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    lab_uplink = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:01_uplink_mac_sensor"
+    )
+    assert lab_uplink.entity_id.endswith("_uplink_mac")
+    assert lab_uplink.name == "Lab AP Uplink MAC"
+    assert lab_uplink.state == "02:00:00:00:00:01"
+    lab_entry = registry.async_get(lab_uplink.entity_id)
+    assert lab_entry is not None
+    assert lab_entry.disabled_by is None
+    assert lab_entry.entity_category == EntityCategory.DIAGNOSTIC
+
+    office_uplink = _state_for_unique_suffix(
+        hass, "sensor", "_ap_02:00:00:00:01:02_uplink_mac_sensor"
+    )
+    assert office_uplink.entity_id.endswith("_uplink_mac")
+    assert office_uplink.state == STATE_UNKNOWN
+
+    # Switches must not get an Uplink MAC sensor.
+    assert (
+        registry.async_get_entity_id(
+            "sensor",
+            DOMAIN,
+            f"{entry.entry_id}_ap_02:00:00:00:02:01_uplink_mac_sensor",
+        )
+        is None
+    )
+
+    # Reconcile keeps Lab AP's uplink MAC sensor and drops removed APs.
+    await entry.runtime_data.integration_manager.async_reconcile_ap_entities(
+        ("02:00:00:00:01:01",)
+    )
+    assert registry.async_get(lab_uplink.entity_id) is not None
+    assert registry.async_get(office_uplink.entity_id) is None

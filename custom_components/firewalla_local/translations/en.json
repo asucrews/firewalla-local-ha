@@ -1222,6 +1222,20 @@
           }
         }
       },
+      "ap_uplink_mac": {
+        "name": "Uplink MAC",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_ap_uplink_mac": "Shows the MAC address of the upstream neighbor detected on this access point's active uplink"
+            }
+          }
+        }
+      },
       "ap_uplink_speed": {
         "name": "Uplink speed",
         "state_attributes": {

@@ -54,6 +54,9 @@
       "ap_latency": {
         "default": "mdi:timer-outline"
       },
+      "ap_uplink_mac": {
+        "default": "mdi:ethernet"
+      },
       "ap_uplink_speed": {
         "default": "mdi:ethernet"
       },

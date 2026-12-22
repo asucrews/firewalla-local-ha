@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -63,6 +64,10 @@ _RAW_SYS_UPTIME_KEY: Final = "sysUptime"
 _RAW_VERSION_KEY: Final = "version"
 _RAW_BACKHAUL_STATE_KEY: Final = "backhaulState"
 _RAW_ACTIVE_UPLINK_KEY: Final = "activeUplink"
+_RAW_LLDP_KEY: Final = "lldp"
+_RAW_ENTRIES_KEY: Final = "entries"
+_RAW_PORT_KEY: Final = "port"
+_RAW_CHASSIS_ID_KEY: Final = "chassis_id"
 _RAW_ETHS_KEY: Final = "eths"
 _RAW_CONNECTED_KEY: Final = "connected"
 _RAW_LINK_SPEED_KEY: Final = "linkSpeed"
@@ -100,6 +105,18 @@ _RAW_AUTO_OPTIMIZE_WIFI_KEY: Final = "autoOptimizeWifi"
 _RAW_USE_DFS_CHANNELS_KEY: Final = "useDfsChannels"
 
 _CANONICAL_BAND_ORDER: Final = {"2g": 0, "5g": 1, "6g": 2}
+_MAC_RE: Final = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")
+
+
+def _format_valid_mac(value: object) -> str | None:
+    """Return a formatted lowercase MAC address if valid, else None."""
+    raw = _as_str(value)
+    if raw is None:
+        return None
+    formatted = dr.format_mac(raw)
+    if _MAC_RE.fullmatch(formatted):
+        return formatted
+    return None
 
 
 def _as_str(value: object) -> str | None:
@@ -340,6 +357,7 @@ class FirewallaAccessPointLive:
     firmware_version: str | None = None
     backhaul_state: str | None = None
     uplink_speed_mbps: int | None = None
+    uplink_mac: str | None = None
     latency_ms: float | None = None
     upstream_rssis: tuple[int | float, ...] | None = None
     upstream_rx_rates: tuple[int | float, ...] | None = None
@@ -930,6 +948,7 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 firmware_version=_as_str(raw_live.get(_RAW_VERSION_KEY)),
                 backhaul_state=_as_str(raw_live.get(_RAW_BACKHAUL_STATE_KEY)),
                 uplink_speed_mbps=self._extract_uplink_speed(raw_live),
+                uplink_mac=self._extract_uplink_mac(raw_live),
                 latency_ms=latency_ms,
                 upstream_rssis=_as_number_tuple(raw_live.get(_RAW_UPSTREAM_RSSIS_KEY)),
                 upstream_rx_rates=_as_number_tuple(
@@ -976,6 +995,34 @@ class FirewallaWirelessManager(FirewallaBaseManager):
             speed = _as_int(raw_port.get(_RAW_LINK_SPEED_KEY))
             if speed is not None and speed > 0:
                 return speed
+        return None
+
+    @staticmethod
+    def _extract_uplink_mac(raw_live: Mapping[str, object]) -> str | None:
+        """Extract the formatted neighbor MAC matching activeUplink's LLDP port."""
+        active_uplink = _as_str(raw_live.get(_RAW_ACTIVE_UPLINK_KEY))
+        if active_uplink is None:
+            return None
+        base_port = active_uplink.split(".", 1)[0].strip()
+        if not base_port:
+            return None
+
+        raw_lldp = raw_live.get(_RAW_LLDP_KEY)
+        if not isinstance(raw_lldp, dict):
+            return None
+        raw_entries = raw_lldp.get(_RAW_ENTRIES_KEY)
+        if not isinstance(raw_entries, list):
+            return None
+
+        for entry in raw_entries:
+            if not isinstance(entry, dict):
+                continue
+            if _as_str(entry.get(_RAW_PORT_KEY)) != base_port:
+                continue
+            if (
+                formatted := _format_valid_mac(entry.get(_RAW_CHASSIS_ID_KEY))
+            ) is not None:
+                return formatted
         return None
 
     def _parse_sta_connections(self) -> None:
