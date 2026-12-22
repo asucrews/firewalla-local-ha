@@ -1167,7 +1167,8 @@ point:
   inventory (or all automatic trackers when the option is turned off) are
   cleaned up without touching hand-picked trackers. When an automatic tracker
   is removed, its MAC-only device is removed too (unless another Firewalla
-  Local entity remains on it)
+  Local entity remains on it) — a helper or other entity you attached to that
+  device loses its device link when the device is removed
 
 ## Rule-backed switches
 

@@ -3261,6 +3261,13 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         prefix = f"{self.entry.entry_id}_"
         suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
         removed_device_ids: set[str] = set()
+        empty_inventory_skip = wifi_client_trackers_enabled and not known_host_macs
+        if empty_inventory_skip:
+            LOGGER.debug(
+                "Skipping stale automatic device tracker cleanup for entry %s "
+                "because host inventory is empty",
+                self.entry.entry_id,
+            )
 
         for entity_entry in er.async_entries_for_config_entry(
             entity_registry,
@@ -3282,6 +3289,9 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                     entity_registry.async_update_entity(
                         entity_entry.entity_id, hidden_by=None
                     )
+                continue
+
+            if empty_inventory_skip:
                 continue
 
             entry_mac = (

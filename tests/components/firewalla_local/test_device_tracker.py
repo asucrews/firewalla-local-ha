@@ -1572,7 +1572,7 @@ async def test_auto_tracker_removal_deletes_sole_owner_device(
         await im.async_reconcile_device_tracker_entities(
             (),
             wifi_client_trackers_enabled=True,
-            known_host_macs=frozenset(),
+            known_host_macs=frozenset({"02:00:00:00:aa:01"}),
         )
         assert entity_registry.async_get(host_gone_tracker.entity_id) is None
         assert device_registry.async_get(sole_host_gone_device.id) is None
@@ -1954,3 +1954,122 @@ def test_device_registry_helpers_feature_detection_both_models(
     multi_reg.async_update_device.assert_called_once_with(
         "dev-2", remove_config_entry_id="entry-1"
     )
+
+
+async def test_auto_tracker_empty_inventory_keeps_trackers_and_option_off_removes(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify D1: empty inventory keeps auto trackers/devices; option off removes."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:01"],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    host_picked = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:01",
+        host_name="Picked Phone",
+        ip_address="192.0.2.11",
+        group_name=None,
+        network_name="LAN",
+        connection_type="phone",
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {},
+        "hosts": [],
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(host_picked),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        device_registry = dr.async_get(hass)
+        entity_registry = er.async_get(hass)
+        auto_devices = []
+        auto_trackers = []
+        for idx, mac in enumerate(("02:00:00:00:AA:02", "02:00:00:00:AA:03"), start=1):
+            dev = device_registry.async_get_or_create(
+                config_entry_id=entry.entry_id,
+                connections={(dr.CONNECTION_NETWORK_MAC, mac.lower())},
+                name=f"Auto Client {idx}",
+            )
+            tracker = entity_registry.async_get_or_create(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_{mac}_device_tracker",
+                config_entry=entry,
+                device_id=dev.id,
+            )
+            auto_devices.append(dev)
+            auto_trackers.append(tracker)
+
+        im = entry.runtime_data.integration_manager
+        with caplog.at_level("DEBUG", logger="custom_components.firewalla_local"):
+            caplog.clear()
+            await im.async_reconcile_device_tracker_entities(
+                ("02:00:00:00:AA:01",),
+                wifi_client_trackers_enabled=True,
+                known_host_macs=frozenset(),
+            )
+
+        skip_logs = [
+            record
+            for record in caplog.records
+            if "host inventory is empty" in record.message
+        ]
+        assert len(skip_logs) == 1
+        for tracker, dev in zip(auto_trackers, auto_devices, strict=True):
+            assert entity_registry.async_get(tracker.entity_id) is not None
+            assert device_registry.async_get(dev.id) is not None
+
+        # Turning the option off removes all auto trackers and their devices
+        # even when known_host_macs is empty.
+        await im.async_reconcile_device_tracker_entities(
+            ("02:00:00:00:AA:01",),
+            wifi_client_trackers_enabled=False,
+            known_host_macs=frozenset(),
+        )
+        for tracker, dev in zip(auto_trackers, auto_devices, strict=True):
+            assert entity_registry.async_get(tracker.entity_id) is None
+            assert device_registry.async_get(dev.id) is None
+        assert (
+            entity_registry.async_get_entity_id(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_02:00:00:00:AA:01_device_tracker",
+            )
+            is not None
+        )
