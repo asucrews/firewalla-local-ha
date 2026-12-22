@@ -291,6 +291,7 @@ class FirewallaApplianceRuntimeInput:
     memory_usage_ratio: float | None = None
     total_memory_mb: float | None = None
     uptime_seconds: int | None = None
+    fan_speed_rpm: int | None = None
     disk_usages: tuple[FirewallaDiskUsageInput, ...] = ()
 
 
@@ -337,6 +338,7 @@ class FirewallaSystemStatus:
     memory_usage_percent: float | None = None
     memory_free_mb: float | None = None
     uptime_seconds: int | None = None
+    fan_speed_rpm: int | None = None
     disk_usage_percent_by_mount: dict[str, int] | None = None
 
 

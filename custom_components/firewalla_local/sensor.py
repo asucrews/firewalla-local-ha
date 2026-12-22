@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Final
 
 from homeassistant.components.sensor import (
@@ -12,6 +12,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     PERCENTAGE,
+    REVOLUTIONS_PER_MINUTE,
     EntityCategory,
     UnitOfDataRate,
     UnitOfInformation,
@@ -81,6 +82,11 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_RX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_TX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_CLIENTS,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_CPU_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_DISK_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_FAN_SPEED,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_MEMORY_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_LATENCY,
     TRANS_KEY_ENTITY_SENSOR_WAN_INTERNET_QUALITY_PACKET_LOSS,
     TRANS_KEY_ENTITY_SENSOR_WAN_SPEED_TEST_DOWNLOAD,
@@ -101,8 +107,14 @@ from .const import (
     TRANS_KEY_PURPOSE_SPEED_TEST,
     TRANS_KEY_PURPOSE_SSID_CLIENTS,
     TRANS_KEY_PURPOSE_SSID_TRAFFIC,
+    TRANS_KEY_PURPOSE_SYSTEM_CPU_USAGE,
+    TRANS_KEY_PURPOSE_SYSTEM_DISK_USAGE,
+    TRANS_KEY_PURPOSE_SYSTEM_FAN_SPEED,
+    TRANS_KEY_PURPOSE_SYSTEM_MEMORY_USAGE,
+    TRANS_KEY_PURPOSE_SYSTEM_UPTIME,
     TRANS_KEY_PURPOSE_WATCHED_USER_USAGE,
     TRANS_PLACEHOLDER_BAND,
+    TRANS_PLACEHOLDER_MOUNT,
     TRANS_PLACEHOLDER_SSID_NAME,
     TRANS_PLACEHOLDER_WAN_NAME,
 )
@@ -203,9 +215,25 @@ async def async_setup_entry(
                     )
                 )
 
+    system_health_entities: list[SensorEntity] = [
+        FirewallaSystemCpuUsageSensor(entry),
+        FirewallaSystemMemoryUsageSensor(entry),
+        FirewallaSystemUptimeSensor(entry),
+    ]
+    system_status = entry.runtime_data.integration_manager.system_status
+    if system_status is not None:
+        if system_status.disk_usage_percent_by_mount:
+            system_health_entities.extend(
+                FirewallaSystemDiskUsageSensor(entry, mount)
+                for mount in system_status.disk_usage_percent_by_mount
+            )
+        if system_status.fan_speed_rpm is not None and system_status.fan_speed_rpm >= 0:
+            system_health_entities.append(FirewallaSystemFanSpeedSensor(entry))
+
     async_add_entities(
         [
             FirewallaAlarmCountSensor(entry),
+            *system_health_entities,
             *speed_test_entities,
             *ap_entities,
             *ssid_entities,
@@ -252,6 +280,170 @@ class FirewallaAlarmCountSensor(FirewallaEntity, SensorEntity):
                 self.alarm_manager.active_category_counts_complete
             ),
         }
+
+
+def _mount_object_id_slug(mount: str) -> str:
+    """Return a stable unique-ID slug for one filesystem mount point."""
+    if mount == "/":
+        return "root"
+    return mount.strip("/").replace("/", "_")
+
+
+class _FirewallaSystemHealthSensor(FirewallaEntity, SensorEntity):
+    """Shared base for router-level system-health sensors."""
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        *,
+        object_id: str,
+        translation_key: str,
+        purpose_key: str,
+    ) -> None:
+        """Initialize one router system-health sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._purpose_key = purpose_key
+        self._attr_translation_key = translation_key
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=object_id,
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(self._purpose_key)
+
+
+class FirewallaSystemCpuUsageSensor(_FirewallaSystemHealthSensor):
+    """Expose 1-minute average CPU usage percentage for the Firewalla box."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the router CPU usage sensor."""
+        super().__init__(
+            entry,
+            object_id="system_cpu_usage",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_CPU_USAGE,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_CPU_USAGE,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the 1-minute average CPU usage percentage."""
+        system_status = self.system_status
+        return system_status.cpu_usage_1m if system_status is not None else None
+
+
+class FirewallaSystemMemoryUsageSensor(_FirewallaSystemHealthSensor):
+    """Expose memory usage percentage for the Firewalla box."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the router memory usage sensor."""
+        super().__init__(
+            entry,
+            object_id="system_memory_usage",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_MEMORY_USAGE,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_MEMORY_USAGE,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the memory usage percentage."""
+        system_status = self.system_status
+        return system_status.memory_usage_percent if system_status is not None else None
+
+
+class FirewallaSystemUptimeSensor(_FirewallaSystemHealthSensor):
+    """Expose boot timestamp for the Firewalla box."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the router uptime timestamp sensor."""
+        super().__init__(
+            entry,
+            object_id="system_uptime",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_UPTIME,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_UPTIME,
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the box boot timestamp rounded to the nearest minute."""
+        system_status = self.system_status
+        updated_at = self.coordinator.last_runtime_data_updated_at
+        if (
+            system_status is None
+            or system_status.uptime_seconds is None
+            or system_status.uptime_seconds < 0
+            or updated_at is None
+        ):
+            return None
+        boot_epoch = updated_at.timestamp() - system_status.uptime_seconds
+        if boot_epoch <= 0:
+            return None
+        rounded_epoch = round(boot_epoch / 60) * 60
+        try:
+            return datetime.fromtimestamp(rounded_epoch, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
+
+
+class FirewallaSystemDiskUsageSensor(_FirewallaSystemHealthSensor):
+    """Expose disk usage percentage for one Firewalla box mount point."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, mount: str) -> None:
+        """Initialize one router disk usage sensor."""
+        self._mount = mount
+        super().__init__(
+            entry,
+            object_id=f"system_disk_usage_{_mount_object_id_slug(mount)}",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_DISK_USAGE,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_DISK_USAGE,
+        )
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_MOUNT: mount}
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the disk usage percentage for this mount point."""
+        system_status = self.system_status
+        if system_status is None or system_status.disk_usage_percent_by_mount is None:
+            return None
+        return system_status.disk_usage_percent_by_mount.get(self._mount)
+
+
+class FirewallaSystemFanSpeedSensor(_FirewallaSystemHealthSensor):
+    """Expose cooling fan speed in RPM for the Firewalla box."""
+
+    _attr_native_unit_of_measurement = REVOLUTIONS_PER_MINUTE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry) -> None:
+        """Initialize the router fan speed sensor."""
+        super().__init__(
+            entry,
+            object_id="system_fan_speed",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SYSTEM_FAN_SPEED,
+            purpose_key=TRANS_KEY_PURPOSE_SYSTEM_FAN_SPEED,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the fan speed in RPM, or None when absent/inactive."""
+        system_status = self.system_status
+        if system_status is None or system_status.fan_speed_rpm is None:
+            return None
+        return system_status.fan_speed_rpm if system_status.fan_speed_rpm >= 0 else None
 
 
 class FirewallaWanSpeedTestSensor(FirewallaEntity, SensorEntity):

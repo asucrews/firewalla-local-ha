@@ -803,6 +803,76 @@
           }
         }
       },
+      "system_cpu_usage": {
+        "name": "CPU usage",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_cpu_usage": "Shows the 1-minute average CPU usage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "system_memory_usage": {
+        "name": "Memory usage",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_memory_usage": "Shows the memory usage percentage reported by the Firewalla box"
+            }
+          }
+        }
+      },
+      "system_uptime": {
+        "name": "Uptime",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_uptime": "Shows when the Firewalla box last booted"
+            }
+          }
+        }
+      },
+      "system_disk_usage": {
+        "name": "Disk usage {mount}",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_disk_usage": "Shows disk usage percentage for this Firewalla box mount point"
+            }
+          }
+        }
+      },
+      "system_fan_speed": {
+        "name": "Fan speed",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_system_fan_speed": "Shows the cooling fan speed reported by the Firewalla box"
+            }
+          }
+        }
+      },
       "wan_speed_test_download": {
         "name": "{wan_name} Speed test download",
         "state_attributes": {

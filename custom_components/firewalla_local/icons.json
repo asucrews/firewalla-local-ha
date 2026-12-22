@@ -30,6 +30,21 @@
       "system_status": {
         "default": "mdi:router-network"
       },
+      "system_cpu_usage": {
+        "default": "mdi:cpu-64-bit"
+      },
+      "system_memory_usage": {
+        "default": "mdi:memory"
+      },
+      "system_uptime": {
+        "default": "mdi:clock-outline"
+      },
+      "system_disk_usage": {
+        "default": "mdi:harddisk"
+      },
+      "system_fan_speed": {
+        "default": "mdi:fan"
+      },
       "ap_clients": {
         "default": "mdi:account-multiple"
       },

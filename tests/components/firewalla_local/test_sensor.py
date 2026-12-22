@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.const import (
     PERCENTAGE,
+    REVOLUTIONS_PER_MINUTE,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -2132,3 +2133,247 @@ async def test_ap_uplink_mac_sensor_entity_id_match_nomatch_and_reconcile(
     )
     assert registry.async_get(lab_uplink.entity_id) is not None
     assert registry.async_get(office_uplink.entity_id) is None
+
+
+async def test_gold_health_sensors_and_no_fan_when_negative(
+    hass: HomeAssistant,
+) -> None:
+    """Test D4 Gold health sensors, diagnostic disks, absent fan, and reconcilers."""
+    refresh_timestamp = datetime(2026, 4, 2, 12, 0, 12, tzinfo=UTC)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+        "osUptime": 22690936,
+        "fanSpeed": "-1",
+        "sysMetrics": {
+            "cpuUsage1": [
+                {"user": 20, "sys": 15, "iowait": 5},
+                {"user": 22, "sys": 18, "iowait": 4},
+            ],
+            "memUsage": 0.76388,
+            "totalMem": 3861.65625,
+            "diskInfo": [
+                {"mount": "/", "capacity": 0.29},
+                {"mount": "/boot", "capacity": 0.18},
+                {"mount": "/boot/efi", "capacity": 0.01},
+                {"mount": "/var/lib/docker", "capacity": 0.03},
+                {"mount": "/log", "capacity": 0.8},
+                {"mount": "/data", "capacity": 0.06},
+                {"mount": "/home", "capacity": 0.62},
+            ],
+        },
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.coordinator.dt_util.utcnow",
+            return_value=refresh_timestamp,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient."
+            "async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+
+    cpu_state = _state_for_unique_suffix(hass, "sensor", "_system_cpu_usage_sensor")
+    assert cpu_state.name == "Firewalla CPU usage"
+    assert float(cpu_state.state) == pytest.approx(42.0)
+    assert cpu_state.attributes["unit_of_measurement"] == PERCENTAGE
+    assert cpu_state.attributes["state_class"] == "measurement"
+    assert registry.async_get(cpu_state.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    mem_state = _state_for_unique_suffix(hass, "sensor", "_system_memory_usage_sensor")
+    assert mem_state.name == "Firewalla Memory usage"
+    assert float(mem_state.state) == pytest.approx(76.4)
+    assert mem_state.attributes["unit_of_measurement"] == PERCENTAGE
+    assert mem_state.attributes["state_class"] == "measurement"
+    assert registry.async_get(mem_state.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    uptime_state = _state_for_unique_suffix(hass, "sensor", "_system_uptime_sensor")
+    assert uptime_state.name == "Firewalla Uptime"
+    expected_boot = datetime.fromtimestamp(
+        round((refresh_timestamp.timestamp() - 22690936) / 60) * 60, tz=UTC
+    )
+    assert uptime_state.state == expected_boot.isoformat()
+    assert uptime_state.attributes["device_class"] == "timestamp"
+    assert registry.async_get(uptime_state.entity_id).entity_category is None  # type: ignore[union-attr]
+
+    expected_mounts = {
+        "root": ("/", "29"),
+        "boot": ("/boot", "18"),
+        "boot_efi": ("/boot/efi", "1"),
+        "var_lib_docker": ("/var/lib/docker", "3"),
+        "log": ("/log", "80"),
+        "data": ("/data", "6"),
+    }
+    disk_entity_ids: list[str] = []
+    for slug, (mount, expected_pct) in expected_mounts.items():
+        disk_state = _state_for_unique_suffix(
+            hass, "sensor", f"_system_disk_usage_{slug}_sensor"
+        )
+        assert disk_state.name == f"Firewalla Disk usage {mount}"
+        assert disk_state.state == expected_pct
+        assert disk_state.attributes["unit_of_measurement"] == PERCENTAGE
+        assert disk_state.attributes["state_class"] == "measurement"
+        disk_entry = registry.async_get(disk_state.entity_id)
+        assert disk_entry is not None
+        assert disk_entry.entity_category == EntityCategory.DIAGNOSTIC
+        disk_entity_ids.append(disk_state.entity_id)
+
+    # /home is excluded from primary mounts, matching System Status.
+    assert (
+        registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_system_disk_usage_home_sensor"
+        )
+        is None
+    )
+
+    # fanSpeed "-1" creates no fan sensor.
+    assert (
+        registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_system_fan_speed_sensor"
+        )
+        is None
+    )
+
+    # Existing System Status attributes remain intact.
+    system_state = _state_for_unique_suffix(
+        hass, "binary_sensor", "_system_status_binary_sensor"
+    )
+    assert system_state.attributes[ATTR_SYSTEM_CPU_USAGE_1M] == 42.0
+    assert system_state.attributes[ATTR_SYSTEM_MEMORY_USAGE_PERCENT] == 76.4
+    assert system_state.attributes[ATTR_SYSTEM_UPTIME_SECONDS] == 22690936
+
+    # Reconcilers must keep all Gold health sensors.
+    im = entry.runtime_data.integration_manager
+    await im.async_reconcile_ap_entities(())
+    await im.async_reconcile_speed_test_sensor_entities(())
+    await im.async_reconcile_ssid_entities(())
+    await im.async_reconcile_network_entities(())
+    for entity_id in [
+        cpu_state.entity_id,
+        mem_state.entity_id,
+        uptime_state.entity_id,
+        *disk_entity_ids,
+    ]:
+        assert registry.async_get(entity_id) is not None
+
+
+async def test_gold_fan_speed_sensor_setup_and_defensive_parsing(
+    hass: HomeAssistant,
+) -> None:
+    """Test D4 Fan speed sensor: created when >= 0, skipped on bool/garbage."""
+    # Entry 1: fanSpeed is boolean True -> must NOT be treated as 1 rpm.
+    entry_bad = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-bad-fan",
+        title="Firewalla Bad Fan",
+        data={
+            CONF_LICENSE: "license-bad-fan",
+            CONF_HOST: "192.0.2.10",
+            CONF_GID: "gid-bad",
+            CONF_EID: "eid-bad",
+            CONF_AID: "aid-bad",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry_bad.add_to_hass(hass)
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(
+            return_value={
+                "policyRules": [],
+                "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+                "fanSpeed": True,
+            }
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry_bad.entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    assert (
+        registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry_bad.entry_id}_system_fan_speed_sensor"
+        )
+        is None
+    )
+    await hass.config_entries.async_unload(entry_bad.entry_id)
+    await hass.config_entries.async_remove(entry_bad.entry_id)
+
+    # Entry 2: fanSpeed "2400" at setup -> sensor created, updates defensively.
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-fan",
+        title="Firewalla Fan",
+        data={
+            CONF_LICENSE: "license-fan",
+            CONF_HOST: "192.0.2.11",
+            CONF_GID: "gid-fan",
+            CONF_EID: "eid-fan",
+            CONF_AID: "aid-fan",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    def _fan_payload(fan_value: object) -> dict[str, object]:
+        return {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "fanSpeed": fan_value,
+        }
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(
+            side_effect=[
+                _fan_payload("2400"),
+                _fan_payload("-1"),
+                _fan_payload(True),
+                _fan_payload("0"),
+            ]
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        fan_state = _state_for_unique_suffix(hass, "sensor", "_system_fan_speed_sensor")
+        assert fan_state.name == "Firewalla Fan speed"
+        assert fan_state.state == "2400"
+        assert fan_state.attributes["unit_of_measurement"] == REVOLUTIONS_PER_MINUTE
+        assert fan_state.attributes["state_class"] == "measurement"
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(fan_state.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(fan_state.entity_id).state == STATE_UNKNOWN  # type: ignore[union-attr]
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(fan_state.entity_id).state == "0"  # type: ignore[union-attr]

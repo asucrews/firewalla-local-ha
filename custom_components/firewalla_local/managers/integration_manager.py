@@ -936,6 +936,14 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
     ) -> FirewallaSystemStatus:
         """Shape the appliance status view from protocol-facing input."""
         wan_ip, wan_ips = self._build_wan_ips()
+        fan_speed_rpm = appliance_runtime.fan_speed_rpm
+        if fan_speed_rpm is None:
+            raw_fan_speed = (self.coordinator.last_init_payload or {}).get("fanSpeed")
+            parsed_fan_speed = normalized_int(raw_fan_speed)
+            if parsed_fan_speed is not None and parsed_fan_speed >= 0:
+                fan_speed_rpm = parsed_fan_speed
+        elif fan_speed_rpm < 0:
+            fan_speed_rpm = None
         return FirewallaSystemStatus(
             booting_complete=appliance_runtime.booting_complete,
             box_image_codename=appliance_runtime.dist_codename,
@@ -951,6 +959,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             memory_usage_percent=self._build_memory_usage_percent(appliance_runtime),
             memory_free_mb=self._build_memory_free_mb(appliance_runtime),
             uptime_seconds=appliance_runtime.uptime_seconds,
+            fan_speed_rpm=fan_speed_rpm,
             disk_usage_percent_by_mount=self._build_disk_usage_percent_by_mount(
                 appliance_runtime.disk_usages
             ),
