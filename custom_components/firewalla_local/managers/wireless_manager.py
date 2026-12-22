@@ -416,8 +416,9 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         self._sta_client_counts_by_ap: dict[str, int] = {}
         self._sta_band_client_counts_by_ap: dict[str, dict[str, int]] = {}
         self._ssid_client_counts: dict[str, int] = {}
-        self._ssid_tx_bytes: dict[str, int] = {}
-        self._ssid_rx_bytes: dict[str, int] = {}
+        self._ssid_band_tx_bytes: dict[tuple[str, str], int] = {}
+        self._ssid_band_rx_bytes: dict[tuple[str, str], int] = {}
+        self._ssid_live_bands: set[tuple[str, str]] = set()
         self._has_sta_data: bool = False
         self._global_sys_config: FirewallaApcGlobalConfig | None = None
 
@@ -574,13 +575,17 @@ class FirewallaWirelessManager(FirewallaBaseManager):
             return None
         return self._ssid_client_counts.get(ssid_name, 0)
 
-    def get_ssid_tx_bytes(self, ssid_name: str) -> int | None:
-        """Return summed txBytes for one SSID name across all AP interfaces."""
-        return self._ssid_tx_bytes.get(ssid_name)
+    def has_ssid_band_interface(self, ssid_name: str, band: str) -> bool:
+        """Return whether an SSID currently has a live AP interface on this band."""
+        return (ssid_name, band) in self._ssid_live_bands
 
-    def get_ssid_rx_bytes(self, ssid_name: str) -> int | None:
-        """Return summed rxBytes for one SSID name across all AP interfaces."""
-        return self._ssid_rx_bytes.get(ssid_name)
+    def get_ssid_band_tx_bytes(self, ssid_name: str, band: str) -> int | None:
+        """Return summed txBytes for one SSID name and band across all AP interfaces."""
+        return self._ssid_band_tx_bytes.get((ssid_name, band))
+
+    def get_ssid_band_rx_bytes(self, ssid_name: str, band: str) -> int | None:
+        """Return summed rxBytes for one SSID name and band across all AP interfaces."""
+        return self._ssid_band_rx_bytes.get((ssid_name, band))
 
     def _resolve_ap_asset_id(self, candidate: str | None) -> str | None:
         """Resolve a candidate asset ID, UID, or MAC to a configured AP asset_id."""
@@ -769,8 +774,9 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         access_points: tuple[FirewallaAccessPoint, ...],
     ) -> dict[str, FirewallaAccessPointLive]:
         """Parse live AP7 radio, health, uplink, and per-SSID traffic data."""
-        self._ssid_tx_bytes = {}
-        self._ssid_rx_bytes = {}
+        self._ssid_band_tx_bytes = {}
+        self._ssid_band_rx_bytes = {}
+        self._ssid_live_bands = set()
 
         raw_live_assets = self._last_payload.get(_RAW_ASSETS_KEY)
         if not isinstance(raw_live_assets, dict) or not access_points:
@@ -825,14 +831,16 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                             active_by_band[band] = raw_intf
 
                     ssid = _as_str(raw_intf.get(_RAW_SSID_KEY))
-                    if ssid is not None:
+                    if ssid is not None and band is not None:
+                        ssid_band = (ssid, band)
+                        self._ssid_live_bands.add(ssid_band)
                         if tx_bytes is not None and tx_bytes >= 0:
-                            self._ssid_tx_bytes[ssid] = (
-                                self._ssid_tx_bytes.get(ssid, 0) + tx_bytes
+                            self._ssid_band_tx_bytes[ssid_band] = (
+                                self._ssid_band_tx_bytes.get(ssid_band, 0) + tx_bytes
                             )
                         if rx_bytes is not None and rx_bytes >= 0:
-                            self._ssid_rx_bytes[ssid] = (
-                                self._ssid_rx_bytes.get(ssid, 0) + rx_bytes
+                            self._ssid_band_rx_bytes[ssid_band] = (
+                                self._ssid_band_rx_bytes.get(ssid_band, 0) + rx_bytes
                             )
 
             channel_by_band: dict[str, int] = {}

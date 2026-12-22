@@ -801,19 +801,24 @@ The per-SSID attributes include:
 - VLAN ID and interface when applicable
 - paused state
 
-Each SSID also provides three disabled-by-default sensors on the main Firewalla
-device:
+Each SSID also provides sensors on the main Firewalla device:
 
-- **`<SSID> clients`** — connected client count across all APs (from `staInfo`)
-- **`<SSID> transmitted`** — summed `txBytes` across matching AP wireless
-  interfaces (`bytes`, `total_increasing`)
-- **`<SSID> received`** — summed `rxBytes` across matching AP wireless
-  interfaces (`bytes`, `total_increasing`)
+- **`<SSID> clients`** (disabled by default) — connected client count across all
+  APs (from `staInfo`)
+- **`<SSID> transmitted <band>`** (`2.4 GHz`, `5 GHz`, `6 GHz`) — summed
+  `txBytes` across matching AP wireless interfaces on that band (`bytes`,
+  `total_increasing`). **Transmitted** means AP to clients (what clients
+  download), as seen on live AP data.
+- **`<SSID> received <band>`** (`2.4 GHz`, `5 GHz`, `6 GHz`) — summed `rxBytes`
+  across matching AP wireless interfaces on that band (`bytes`,
+  `total_increasing`). **Received** means clients to AP (what clients upload),
+  as seen on live AP data.
 
-> Note: `<SSID> transmitted` and `<SSID> received` report the AP wireless
-> interface counters directly (`txBytes` / `rxBytes` from the AP's side) rather
-> than mapping them to client upload/download. AP reboots reset these counters,
-> which Home Assistant handles via `total_increasing`.
+> Note: Each per-band traffic sensor is enabled by default at setup only when
+> the SSID has a live AP interface on that band, and disabled by default
+> otherwise. AP reboots reset interface counters (handled by Home Assistant via
+> `total_increasing`); in multi-AP setups (2+ APs), one AP rebooting still drops
+> that band's summed counter partly.
 
 Use these entities for a live, per-wireless-network status and control view on
 your dashboards. For a structured read of the full wireless configuration, use

@@ -2797,7 +2797,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
     async def async_reconcile_ssid_entities(
         self, profile_uuids: tuple[str, ...]
     ) -> None:
-        """Remove stale SSID registry entries when profiles disappear."""
+        """Remove stale SSID registry entries and retired aggregate traffic sensors."""
         entity_registry = er.async_get(self.coordinator.hass)
         expected_prefixes = tuple(
             self.build_entity_unique_id(
@@ -2806,6 +2806,14 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             )
             for profile_uuid in profile_uuids
         )
+        retired_unique_ids = {
+            self.build_entity_unique_id(
+                object_id=f"ssid_{profile_uuid}_{metric}",
+                suffix=ENTITY_SUFFIX_SENSOR,
+            )
+            for profile_uuid in profile_uuids
+            for metric in ("tx_bytes", "rx_bytes")
+        }
 
         for entity_entry in er.async_entries_for_config_entry(
             entity_registry,
@@ -2814,6 +2822,12 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             if entity_entry.platform != DOMAIN:
                 continue
             if "_ssid_" not in entity_entry.unique_id:
+                continue
+            if (
+                entity_entry.domain == PLATFORM_SENSOR
+                and entity_entry.unique_id in retired_unique_ids
+            ):
+                entity_registry.async_remove(entity_entry.entity_id)
                 continue
             if entity_entry.unique_id.startswith(expected_prefixes):
                 continue

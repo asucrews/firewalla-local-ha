@@ -1575,7 +1575,7 @@ async def test_ap_sensors_absent_when_no_aps(hass: HomeAssistant) -> None:
 async def test_ssid_sensors_disabled_by_default_summed_and_reconciled(
     hass: HomeAssistant,
 ) -> None:
-    """Test per-SSID sensors are gated, disabled, summed, and reconciled."""
+    """Test per-SSID per-band sensors: gate, active-band default, sums, reconcile."""
     payload: dict[str, object] = {
         "policyRules": [],
         "networkConfig": {
@@ -1677,7 +1677,7 @@ async def test_ssid_sensors_disabled_by_default_summed_and_reconciled(
         for e in registry.entities.values()
     )
 
-    # Gate on: created on router device, disabled by default.
+    # Gate on: pre-seed retired aggregate traffic sensors to confirm reconciler removal.
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="license-123",
@@ -1693,6 +1693,17 @@ async def test_ssid_sensors_disabled_by_default_summed_and_reconciled(
         options={CONF_ENABLE_SSID_ENTITIES: True},
     )
     entry.add_to_hass(hass)
+    retired_entries = [
+        registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{entry.entry_id}_ssid_{uuid}_{metric}_sensor",
+            config_entry=entry,
+        )
+        for uuid in ("ssid-uuid-1", "ssid-uuid-2")
+        for metric in ("tx_bytes", "rx_bytes")
+    ]
+
     with (
         patch(
             "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
@@ -1706,6 +1717,9 @@ async def test_ssid_sensors_disabled_by_default_summed_and_reconciled(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
+    for retired in retired_entries:
+        assert registry.async_get(retired.entity_id) is None
+
     system_entry = next(
         e
         for e in registry.entities.values()
@@ -1716,29 +1730,80 @@ async def test_ssid_sensors_disabled_by_default_summed_and_reconciled(
         for e in registry.entities.values()
         if e.unique_id == f"{entry.entry_id}_ssid_ssid-uuid-1_clients_sensor"
     )
-    tx_entry = next(
-        e
-        for e in registry.entities.values()
-        if e.unique_id == f"{entry.entry_id}_ssid_ssid-uuid-1_tx_bytes_sensor"
-    )
-    rx_entry = next(
-        e
-        for e in registry.entities.values()
-        if e.unique_id == f"{entry.entry_id}_ssid_ssid-uuid-1_rx_bytes_sensor"
-    )
     guest_clients_entry = next(
         e
         for e in registry.entities.values()
         if e.unique_id == f"{entry.entry_id}_ssid_ssid-uuid-2_clients_sensor"
     )
 
-    for ssid_entry in (clients_entry, tx_entry, rx_entry, guest_clients_entry):
-        assert ssid_entry.disabled_by == RegistryEntryDisabler.INTEGRATION
-        assert ssid_entry.entity_category is None
-        assert ssid_entry.device_id == system_entry.device_id
+    def _band_entry(uuid: str, band: str, direction: str) -> er.RegistryEntry:
+        return next(
+            e
+            for e in registry.entities.values()
+            if e.unique_id == f"{entry.entry_id}_ssid_{uuid}_{band}_{direction}_sensor"
+        )
 
-    # Enable TestNet SSID sensors and reload to verify summed values and metadata.
-    for ssid_entry in (clients_entry, tx_entry, rx_entry):
+    tx_2g = _band_entry("ssid-uuid-1", "2g", "tx_bytes")
+    rx_2g = _band_entry("ssid-uuid-1", "2g", "rx_bytes")
+    tx_5g = _band_entry("ssid-uuid-1", "5g", "tx_bytes")
+    rx_5g = _band_entry("ssid-uuid-1", "5g", "rx_bytes")
+    tx_6g = _band_entry("ssid-uuid-1", "6g", "tx_bytes")
+    rx_6g = _band_entry("ssid-uuid-1", "6g", "rx_bytes")
+    guest_tx_2g = _band_entry("ssid-uuid-2", "2g", "tx_bytes")
+    guest_rx_2g = _band_entry("ssid-uuid-2", "2g", "rx_bytes")
+    guest_tx_5g = _band_entry("ssid-uuid-2", "5g", "tx_bytes")
+    guest_rx_6g = _band_entry("ssid-uuid-2", "6g", "rx_bytes")
+
+    # Clients stay disabled by default; traffic bands are enabled only where live.
+    for disabled_default in (
+        clients_entry,
+        guest_clients_entry,
+        tx_5g,
+        rx_5g,
+        guest_tx_5g,
+        guest_rx_6g,
+    ):
+        assert disabled_default.disabled_by == RegistryEntryDisabler.INTEGRATION
+        assert disabled_default.entity_category is None
+        assert disabled_default.device_id == system_entry.device_id
+
+    for enabled_default in (
+        tx_2g,
+        rx_2g,
+        tx_6g,
+        rx_6g,
+        guest_tx_2g,
+        guest_rx_2g,
+    ):
+        assert enabled_default.disabled_by is None
+        assert enabled_default.entity_category is None
+        assert enabled_default.device_id == system_entry.device_id
+
+    tx_2g_state = hass.states.get(tx_2g.entity_id)
+    rx_2g_state = hass.states.get(rx_2g.entity_id)
+    tx_6g_state = hass.states.get(tx_6g.entity_id)
+    rx_6g_state = hass.states.get(rx_6g.entity_id)
+    assert tx_2g_state is not None
+    assert tx_2g_state.name == "Firewalla TestNet transmitted 2.4 GHz"
+    assert tx_2g_state.state == "1500"
+    assert tx_2g_state.attributes["device_class"] == "data_size"
+    assert tx_2g_state.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
+    assert tx_2g_state.attributes["state_class"] == "total_increasing"
+
+    assert rx_2g_state is not None
+    assert rx_2g_state.name == "Firewalla TestNet received 2.4 GHz"
+    assert rx_2g_state.state == "1200"
+
+    assert tx_6g_state is not None
+    assert tx_6g_state.name == "Firewalla TestNet transmitted 6 GHz"
+    assert tx_6g_state.state == "5000"
+
+    assert rx_6g_state is not None
+    assert rx_6g_state.name == "Firewalla TestNet received 6 GHz"
+    assert rx_6g_state.state == "7000"
+
+    # Enable TestNet clients and unused 5g sensors and reload to verify values.
+    for ssid_entry in (clients_entry, tx_5g, rx_5g):
         registry.async_update_entity(ssid_entry.entity_id, disabled_by=None)
 
     with (
@@ -1755,45 +1820,87 @@ async def test_ssid_sensors_disabled_by_default_summed_and_reconciled(
         await hass.async_block_till_done()
 
     clients_state = hass.states.get(clients_entry.entity_id)
-    tx_state = hass.states.get(tx_entry.entity_id)
-    rx_state = hass.states.get(rx_entry.entity_id)
+    tx_5g_state = hass.states.get(tx_5g.entity_id)
+    rx_5g_state = hass.states.get(rx_5g.entity_id)
     assert clients_state is not None
     assert clients_state.name == "Firewalla TestNet clients"
     assert clients_state.state == "2"
     assert clients_state.attributes["state_class"] == "measurement"
 
-    assert tx_state is not None
-    assert tx_state.name == "Firewalla TestNet transmitted"
-    assert tx_state.state == "6500"
-    assert tx_state.attributes["device_class"] == "data_size"
-    assert tx_state.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
-    assert tx_state.attributes["state_class"] == "total_increasing"
+    assert tx_5g_state is not None
+    assert tx_5g_state.name == "Firewalla TestNet transmitted 5 GHz"
+    assert tx_5g_state.state == STATE_UNKNOWN
+    assert rx_5g_state is not None
+    assert rx_5g_state.name == "Firewalla TestNet received 5 GHz"
+    assert rx_5g_state.state == STATE_UNKNOWN
 
-    assert rx_state is not None
-    assert rx_state.name == "Firewalla TestNet received"
-    assert rx_state.state == "8200"
-    assert rx_state.attributes["device_class"] == "data_size"
-    assert rx_state.attributes["unit_of_measurement"] == UnitOfInformation.BYTES
-    assert rx_state.attributes["state_class"] == "total_increasing"
+    # Single-band counter drop only affects that band's sensor.
+    updated_payload = {
+        **payload,
+        "assets": {
+            **payload["assets"],  # type: ignore[dict-item]
+            "02:00:00:00:01:01": {
+                "aps": {
+                    "ath0": {
+                        "ssid": "TestNet",
+                        "band": "2g",
+                        "txBytes": 50,
+                        "rxBytes": 25,
+                    },
+                    "ath2": {
+                        "ssid": "TestNet",
+                        "band": "6g",
+                        "txBytes": 5000,
+                        "rxBytes": 7000,
+                    },
+                }
+            },
+        },
+    }
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=updated_payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
 
-    # D12 reconcile: keep ssid-uuid-1, remove ssid-uuid-2.
+    assert hass.states.get(tx_2g.entity_id).state == "350"
+    assert hass.states.get(rx_2g.entity_id).state == "425"
+    assert hass.states.get(tx_6g.entity_id).state == "5000"
+    assert hass.states.get(rx_6g.entity_id).state == "7000"
+
+    # D12 reconcile: keep ssid-uuid-1 per-band entities, drop uuid-2 and retired IDs.
+    reseeded_old_tx = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{entry.entry_id}_ssid_ssid-uuid-1_tx_bytes_sensor",
+        config_entry=entry,
+    )
     await entry.runtime_data.integration_manager.async_reconcile_ssid_entities(
         ("ssid-uuid-1",)
     )
+    assert registry.async_get(reseeded_old_tx.entity_id) is None
     assert registry.async_get(clients_entry.entity_id) is not None
-    assert registry.async_get(tx_entry.entity_id) is not None
-    assert registry.async_get(rx_entry.entity_id) is not None
+    assert registry.async_get(tx_2g.entity_id) is not None
+    assert registry.async_get(rx_6g.entity_id) is not None
     assert registry.async_get("binary_sensor.firewalla_ssid_testnet_status") is not None
     assert registry.async_get("switch.firewalla_ssid_testnet") is not None
     assert registry.async_get(guest_clients_entry.entity_id) is None
+    assert registry.async_get(guest_tx_2g.entity_id) is None
     assert registry.async_get("binary_sensor.firewalla_ssid_testguest_status") is None
     assert registry.async_get("switch.firewalla_ssid_testguest") is None
 
     # Reconciling empty tuple removes all SSID entities.
     await entry.runtime_data.integration_manager.async_reconcile_ssid_entities(())
     assert registry.async_get(clients_entry.entity_id) is None
-    assert registry.async_get(tx_entry.entity_id) is None
-    assert registry.async_get(rx_entry.entity_id) is None
+    assert registry.async_get(tx_2g.entity_id) is None
+    assert registry.async_get(rx_6g.entity_id) is None
 
 
 async def test_ap_sensors_skip_switches_and_reconcile_stale_switch_entities(
