@@ -250,4 +250,8 @@ T7 (after CP2 approval, coordinator with user OK). Bump `manifest.json` to `2.5.
 
 ## Done
 
+2026-12-22: shipped in 2.6.0 (fixes in 2.6.1, follow-ups in 2.8.0) and verified live (V3). V4 is
+blocked: the Firewalla app's 6 GHz utilization reading is wrong, so busy/free can't be confirmed yet;
+tracked in #10. The user guide already says the meaning is unconfirmed. #1 closed.
+
 (filled in at wrap-up)
