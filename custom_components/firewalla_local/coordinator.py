@@ -296,6 +296,11 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
             self.rule_manager.handle_refresh(self.last_init_payload or {}, snapshot)
         if self.wireless_manager is not None:
             self.wireless_manager.handle_refresh(self.last_init_payload or {})
+            if self.integration_manager is not None:
+                self.integration_manager.async_reconcile_ap_devices(
+                    self.wireless_manager.get_access_points(),
+                    prune=False,
+                )
         if self.alarm_manager is not None:
             self.alarm_manager.handle_refresh(snapshot)
 

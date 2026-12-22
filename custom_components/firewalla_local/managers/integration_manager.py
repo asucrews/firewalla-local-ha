@@ -33,7 +33,12 @@ from ..const import (
     PLATFORM_SENSOR,
     PLATFORM_SWITCH,
 )
-from ..helpers.device_registry import via_device_kwargs
+from ..helpers.device_registry import (
+    async_remove_entry_device,
+    device_belongs_to_entry,
+    find_other_device_with_connection,
+    via_device_kwargs,
+)
 from ..models import (
     FirewallaApplianceIdentityInput,
     FirewallaApplianceRuntimeInput,
@@ -3063,9 +3068,10 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 for identifier in device.identifiers
             ):
                 continue
-            device_registry.async_update_device(
+            async_remove_entry_device(
+                device_registry,
                 device.id,
-                remove_config_entry_id=self.entry.entry_id,
+                self.entry.entry_id,
             )
 
     def _is_entry_owned_identifiers(self, identifiers: set[tuple[str, str]]) -> bool:
@@ -3105,8 +3111,10 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
     def async_reconcile_ap_devices(
         self,
         access_points: tuple[FirewallaAccessPoint, ...],
+        *,
+        prune: bool = True,
     ) -> None:
-        """Create, update, and prune AP7 access-point devices."""
+        """Create, update, and optionally prune AP7 access-point devices."""
         device_registry = dr.async_get(self.coordinator.hass)
         router_device = self.async_ensure_primary_device()
         expected_identifiers = {
@@ -3153,10 +3161,12 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             if asset_mac is not None:
                 connection = (dr.CONNECTION_NETWORK_MAC, asset_mac)
                 if connection not in device.connections:
-                    existing = device_registry.async_get_device(
-                        connections={connection}
+                    existing = find_other_device_with_connection(
+                        device_registry,
+                        connection,
+                        device.id,
                     )
-                    if existing is not None and existing.id != device.id:
+                    if existing is not None:
                         LOGGER.debug(
                             "Skipping MAC connection for Firewalla asset %s; "
                             "already owned by device %s",
@@ -3166,8 +3176,11 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                     else:
                         device_registry.async_update_device(
                             device.id,
-                            merge_connections={connection},
+                            new_connections={*device.connections, connection},
                         )
+
+        if not prune:
+            return
 
         # Only prune AP/switch devices owned by this entry; leave the primary
         # box device, tracked-client devices, and any foreign devices untouched.
@@ -3187,9 +3200,10 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 for identifier in device.identifiers
             ):
                 continue
-            device_registry.async_update_device(
+            async_remove_entry_device(
+                device_registry,
                 device.id,
-                remove_config_entry_id=self.entry.entry_id,
+                self.entry.entry_id,
             )
 
     def build_entity_unique_id(self, *, object_id: str, suffix: str) -> str:
@@ -3252,6 +3266,13 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         prefix = f"{self.entry.entry_id}_"
         suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
         removed_device_ids: set[str] = set()
+        empty_inventory_skip = wifi_client_trackers_enabled and not known_host_macs
+        if empty_inventory_skip:
+            LOGGER.debug(
+                "Skipping stale automatic device tracker cleanup for entry %s "
+                "because host inventory is empty",
+                self.entry.entry_id,
+            )
 
         for entity_entry in er.async_entries_for_config_entry(
             entity_registry,
@@ -3275,6 +3296,9 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                     )
                 continue
 
+            if empty_inventory_skip:
+                continue
+
             entry_mac = (
                 entity_entry.unique_id[len(prefix) : -len(suffix)]
                 if entity_entry.unique_id.startswith(prefix)
@@ -3292,7 +3316,9 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             device_registry = dr.async_get(self.coordinator.hass)
             for device_id in removed_device_ids:
                 device = device_registry.async_get(device_id)
-                if device is None or self.entry.entry_id not in device.config_entries:
+                if device is None or not device_belongs_to_entry(
+                    device, self.entry.entry_id
+                ):
                     continue
                 if self._is_entry_owned_identifiers(device.identifiers):
                     continue
@@ -3310,9 +3336,10 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                 # HA versions, another integration's config entry stays intact
                 # and only this entry's link is removed.
                 if not has_remaining_entry_entity:
-                    device_registry.async_update_device(
+                    async_remove_entry_device(
+                        device_registry,
                         device.id,
-                        remove_config_entry_id=self.entry.entry_id,
+                        self.entry.entry_id,
                     )
 
     async def async_reconcile_speed_test_sensor_entities(

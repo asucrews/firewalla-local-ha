@@ -41,7 +41,10 @@ from .coordinator import (
     FirewallaDataUpdateCoordinator,
     get_enabled_wifi_client_trackers,
 )
-from .helpers.device_registry import async_get_entry_device
+from .helpers.device_registry import (
+    async_get_entry_device,
+    async_get_entry_device_by_connection,
+)
 from .managers import FirewallaHostManager, FirewallaWirelessManager
 from .models import FirewallaHostRuntime
 from .utils.mac import normalize_mac_address
@@ -195,8 +198,10 @@ class FirewallaDeviceTracker(
         if not self._is_picked:
             if self._attr_mac_address is None:
                 return None
-            return dr.async_get(self.hass).async_get_device(
-                connections={(dr.CONNECTION_NETWORK_MAC, self._attr_mac_address)}
+            return async_get_entry_device_by_connection(
+                dr.async_get(self.hass),
+                (dr.CONNECTION_NETWORK_MAC, self._attr_mac_address),
+                self._entry.entry_id,
             )
         return async_get_entry_device(
             dr.async_get(self.hass),

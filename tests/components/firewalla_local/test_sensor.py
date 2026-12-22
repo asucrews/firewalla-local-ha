@@ -20,6 +20,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_registry import RegistryEntryDisabler
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -112,6 +113,9 @@ from custom_components.firewalla_local.const import (
     TRANS_KEY_PURPOSE_SPEED_TEST,
     TRANS_KEY_PURPOSE_SYSTEM_BOOT_STATUS,
     TRANS_KEY_PURPOSE_WATCHED_USER_USAGE,
+)
+from custom_components.firewalla_local.helpers.device_registry import (
+    async_get_entry_device,
 )
 from custom_components.firewalla_local.models import (
     FirewallaApplianceIdentityInput,
@@ -4214,6 +4218,319 @@ async def test_dynamic_add_mounts_gold_ports_and_ap_ports_without_duplicates(
             assert state is not None and state.state == expected_state
 
         # Unload removes coordinator listeners.
+        coordinator = entry.runtime_data.coordinator
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert not coordinator._listeners
+
+
+async def test_dynamic_add_ap_and_switch_entities_and_devices_without_duplicates(
+    hass: HomeAssistant,
+) -> None:
+    """Verify D5: APs and switches added after setup get devices and all entities."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-d5",
+        title="Firewalla D5",
+        data={
+            CONF_LICENSE: "license-d5",
+            CONF_HOST: "192.0.2.23",
+            CONF_GID: "gid-d5",
+            CONF_EID: "eid-d5",
+            CONF_AID: "aid-d5",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    ap1_id = "02:00:00:00:01:01"
+    ap2_id = "02:00:00:00:01:02"
+    sw1_id = "02:00:00:00:02:01"
+
+    def _payload(*, include_new_ap_and_switch: bool) -> dict[str, object]:
+        apc_assets: dict[str, object] = {
+            ap1_id: {
+                "model": "fwap-D",
+                "sysConfig": {"name": "Initial AP"},
+            }
+        }
+        live_assets: dict[str, object] = {
+            ap1_id: {
+                "sysUptime": 1000,
+                "cpu": 10.0,
+                "eths": {
+                    "eth0": {
+                        "connected": True,
+                        "linkSpeed": 2500,
+                        "txBytes": 100,
+                        "rxBytes": 200,
+                    }
+                },
+            }
+        }
+        if include_new_ap_and_switch:
+            apc_assets[ap2_id] = {
+                "model": "fwap-D",
+                "sysConfig": {"name": "Office AP"},
+            }
+            apc_assets[sw1_id] = {
+                "model": "fwsw-B",
+                "sysConfig": {"name": "Core Switch"},
+            }
+            live_assets[ap2_id] = {
+                "healthy": "Healthy",
+                "ts": 1774103580,
+                "sysUptime": 3600,
+                "cpu": 24.5,
+                "freeMem": 0.5,
+                "latencyToController": 2.0,
+                "ecmConnCount": 42,
+                "loadAvg": [0.25, 0.30, 0.28],
+                "freeOverlayfs": 65,
+                "imageLastUpdateTs": 1774000000,
+                "lastConfigApplyTs": 1774100000,
+                "channelUtilization": {"2g": 18, "5g": 12},
+                "wifis": {
+                    "wifi0": {"band": "2g", "temp": 45},
+                    "wifi1": {"band": "5g", "temp": 49},
+                },
+                "eths": {
+                    "eth0": {
+                        "connected": True,
+                        "linkSpeed": 2500,
+                        "txBytes": 500,
+                        "rxBytes": 900,
+                    }
+                },
+            }
+            live_assets[sw1_id] = {
+                "healthy": "Healthy",
+            }
+        return {
+            "policyRules": [],
+            "hosts": [{"mac": "02:00:00:00:00:01", "name": "Firewalla"}],
+            "networkConfig": {"apc": {"assets": apc_assets}},
+            "assets": live_assets,
+        }
+
+    payload_initial = _payload(include_new_ap_and_switch=False)
+    payload_expanded = _payload(include_new_ap_and_switch=True)
+
+    with patch(
+        "custom_components.firewalla_local.api.client.FirewallaApiClient."
+        "async_get_runtime_init_payload",
+        new=AsyncMock(
+            side_effect=[
+                payload_initial,
+                payload_expanded,
+                payload_expanded,
+                payload_initial,
+                payload_expanded,
+                payload_expanded,
+            ]
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        device_registry = dr.async_get(hass)
+        entity_registry = er.async_get(hass)
+
+        assert (
+            async_get_entry_device(
+                device_registry,
+                (DOMAIN, f"license-d5_ap_{ap2_id}"),
+                entry.entry_id,
+            )
+            is None
+        )
+        assert (
+            async_get_entry_device(
+                device_registry,
+                (DOMAIN, f"license-d5_ap_{sw1_id}"),
+                entry.entry_id,
+            )
+            is None
+        )
+        assert (
+            entity_registry.async_get_entity_id(
+                "binary_sensor",
+                DOMAIN,
+                f"{entry.entry_id}_ap_{ap2_id}_system_status_binary_sensor",
+            )
+            is None
+        )
+        assert (
+            entity_registry.async_get_entity_id(
+                "sensor",
+                DOMAIN,
+                f"{entry.entry_id}_ap_{ap2_id}_uptime_sensor",
+            )
+            is None
+        )
+        assert (
+            entity_registry.async_get_entity_id(
+                "binary_sensor",
+                DOMAIN,
+                f"{entry.entry_id}_ap_{sw1_id}_system_status_binary_sensor",
+            )
+            is None
+        )
+
+        # Refresh 2: Office AP and Core Switch appear without reload.
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        ap2_device = async_get_entry_device(
+            device_registry,
+            (DOMAIN, f"license-d5_ap_{ap2_id}"),
+            entry.entry_id,
+        )
+        sw1_device = async_get_entry_device(
+            device_registry,
+            (DOMAIN, f"license-d5_ap_{sw1_id}"),
+            entry.entry_id,
+        )
+        assert ap2_device is not None
+        assert sw1_device is not None
+
+        ap2_sensor_suffixes = [
+            "clients",
+            "cpu_usage",
+            "free_memory",
+            "uptime",
+            "latency",
+            "uplink_mac",
+            "uplink_speed",
+            "active_connections",
+            "load_average",
+            "free_storage",
+            "last_firmware_update",
+            "last_config_applied",
+            "clients_2g",
+            "channel_utilization_2g",
+            "radio_temperature_2g",
+            "clients_5g",
+            "channel_utilization_5g",
+            "radio_temperature_5g",
+            "port_eth0_speed",
+            "port_eth0_tx_bytes",
+            "port_eth0_rx_bytes",
+        ]
+        ap2_binary_suffixes = [
+            "system_status",
+            "health",
+            "port_eth0",
+        ]
+
+        expected_ap2_entities = [
+            *(
+                ("sensor", f"{entry.entry_id}_ap_{ap2_id}_{suffix}_sensor")
+                for suffix in ap2_sensor_suffixes
+            ),
+            *(
+                (
+                    "binary_sensor",
+                    f"{entry.entry_id}_ap_{ap2_id}_{suffix}_binary_sensor",
+                )
+                for suffix in ap2_binary_suffixes
+            ),
+        ]
+        for domain, uid in expected_ap2_entities:
+            entity_id = registry_id = entity_registry.async_get_entity_id(
+                domain, DOMAIN, uid
+            )
+            assert registry_id is not None, f"missing {uid}"
+            reg_entry = entity_registry.async_get(entity_id)
+            assert reg_entry is not None
+            assert reg_entry.device_id == ap2_device.id
+
+        sw1_status_id = entity_registry.async_get_entity_id(
+            "binary_sensor",
+            DOMAIN,
+            f"{entry.entry_id}_ap_{sw1_id}_system_status_binary_sensor",
+        )
+        assert sw1_status_id is not None
+        sw1_status_entry = entity_registry.async_get(sw1_status_id)
+        assert sw1_status_entry is not None
+        assert sw1_status_entry.device_id == sw1_device.id
+        # Switch gets status only, not AP health or AP sensors.
+        assert (
+            entity_registry.async_get_entity_id(
+                "binary_sensor",
+                DOMAIN,
+                f"{entry.entry_id}_ap_{sw1_id}_health_binary_sensor",
+            )
+            is None
+        )
+        assert (
+            entity_registry.async_get_entity_id(
+                "sensor",
+                DOMAIN,
+                f"{entry.entry_id}_ap_{sw1_id}_uptime_sensor",
+            )
+            is None
+        )
+
+        # Spot-check live states on newly added AP status, health, uptime, and switch.
+        ap2_status_id = entity_registry.async_get_entity_id(
+            "binary_sensor",
+            DOMAIN,
+            f"{entry.entry_id}_ap_{ap2_id}_system_status_binary_sensor",
+        )
+        ap2_health_id = entity_registry.async_get_entity_id(
+            "binary_sensor",
+            DOMAIN,
+            f"{entry.entry_id}_ap_{ap2_id}_health_binary_sensor",
+        )
+        ap2_uptime_id = entity_registry.async_get_entity_id(
+            "sensor",
+            DOMAIN,
+            f"{entry.entry_id}_ap_{ap2_id}_uptime_sensor",
+        )
+        expected_uptime_state = datetime.fromtimestamp(1774099980, tz=UTC).isoformat()
+        assert ap2_status_id and hass.states.get(ap2_status_id).state == STATE_ON
+        assert ap2_health_id and hass.states.get(ap2_health_id).state == STATE_OFF
+        assert (
+            ap2_uptime_id
+            and hass.states.get(ap2_uptime_id).state == expected_uptime_state
+        )
+        assert hass.states.get(sw1_status_id).state == STATE_ON
+
+        count_after_add = len(
+            er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+        )
+
+        # Refresh 3 (steady) + Refresh 4 (transient drop) + Refresh 5 (back):
+        # no duplicates and AP2 device keeps its id across transient drop.
+        for _ in range(3):
+            await entry.runtime_data.coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert (
+                len(er.async_entries_for_config_entry(entity_registry, entry.entry_id))
+                == count_after_add
+            )
+        assert (
+            async_get_entry_device(
+                device_registry,
+                (DOMAIN, f"license-d5_ap_{ap2_id}"),
+                entry.entry_id,
+            ).id
+            == ap2_device.id
+        )
+
+        # Reload (Refresh 6) keeps exact entity count and live states.
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert (
+            len(er.async_entries_for_config_entry(entity_registry, entry.entry_id))
+            == count_after_add
+        )
+        assert hass.states.get(ap2_status_id).state == STATE_ON
+        assert hass.states.get(ap2_uptime_id).state == expected_uptime_state
+        assert hass.states.get(sw1_status_id).state == STATE_ON
+
+        # Unload releases coordinator listeners.
         coordinator = entry.runtime_data.coordinator
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

@@ -245,6 +245,8 @@ async def async_setup_entry(
     integration_manager = entry.runtime_data.integration_manager
     wireless_manager = entry.runtime_data.wireless_manager
     added_system_ports: set[str] = set()
+    added_ap_status: set[str] = set()
+    added_ap_health: set[str] = set()
     added_ap_ports: set[tuple[str, str]] = set()
 
     def _collect_new_system_port_binary_sensors() -> list[BinarySensorEntity]:
@@ -256,11 +258,21 @@ async def async_setup_entry(
             new_entities.append(FirewallaSystemPortBinarySensor(entry, port_name))
         return new_entities
 
-    def _collect_new_ap_port_binary_sensors() -> list[BinarySensorEntity]:
+    def _collect_new_ap_binary_sensors() -> list[BinarySensorEntity]:
         new_entities: list[BinarySensorEntity] = []
         for ap in wireless_manager.get_access_points():
+            if ap.asset_id not in added_ap_status:
+                added_ap_status.add(ap.asset_id)
+                new_entities.append(
+                    FirewallaAccessPointStatusBinarySensor(entry, ap.asset_id)
+                )
             if not wireless_manager.is_access_point(ap.asset_id):
                 continue
+            if ap.asset_id not in added_ap_health:
+                added_ap_health.add(ap.asset_id)
+                new_entities.append(
+                    FirewallaAccessPointHealthBinarySensor(entry, ap.asset_id)
+                )
             if (live := wireless_manager.get_access_point_live(ap.asset_id)) is None:
                 continue
             for port_name in live.ports:
@@ -273,14 +285,7 @@ async def async_setup_entry(
                 )
         return new_entities
 
-    ap_entities: list[BinarySensorEntity] = []
-    for ap in wireless_manager.get_access_points():
-        ap_entities.append(FirewallaAccessPointStatusBinarySensor(entry, ap.asset_id))
-        if wireless_manager.is_access_point(ap.asset_id):
-            ap_entities.append(
-                FirewallaAccessPointHealthBinarySensor(entry, ap.asset_id)
-            )
-    ap_entities.extend(_collect_new_ap_port_binary_sensors())
+    ap_entities = _collect_new_ap_binary_sensors()
 
     system_port_entities = _collect_new_system_port_binary_sensors()
 
@@ -306,7 +311,7 @@ async def async_setup_entry(
     def _async_add_dynamic_binary_sensors() -> None:
         new_entities: list[BinarySensorEntity] = [
             *_collect_new_system_port_binary_sensors(),
-            *_collect_new_ap_port_binary_sensors(),
+            *_collect_new_ap_binary_sensors(),
         ]
         if new_entities:
             async_add_entities(new_entities)

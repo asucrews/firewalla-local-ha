@@ -256,6 +256,8 @@ async def async_setup_entry(
 
     added_disk_mounts: set[str] = set()
     added_system_ports: set[str] = set()
+    added_aps: set[str] = set()
+    added_ap_bands: set[tuple[str, str]] = set()
     added_ap_ports: set[tuple[str, str]] = set()
 
     def _collect_new_disk_mount_sensors() -> list[SensorEntity]:
@@ -284,18 +286,54 @@ async def async_setup_entry(
             )
         return new_entities
 
-    def _collect_new_ap_port_sensors() -> list[SensorEntity]:
+    def _collect_new_ap_sensors() -> list[SensorEntity]:
         new_entities: list[SensorEntity] = []
         for ap in wireless_manager.get_access_points():
             if not wireless_manager.is_access_point(ap.asset_id):
                 continue
+            if ap.asset_id not in added_aps:
+                added_aps.add(ap.asset_id)
+                new_entities.extend(
+                    (
+                        FirewallaAccessPointClientsSensor(entry, ap.asset_id),
+                        FirewallaAccessPointCpuUsageSensor(entry, ap.asset_id),
+                        FirewallaAccessPointFreeMemorySensor(entry, ap.asset_id),
+                        FirewallaAccessPointUptimeSensor(entry, ap.asset_id),
+                        FirewallaAccessPointLatencySensor(entry, ap.asset_id),
+                        FirewallaAccessPointUplinkMacSensor(entry, ap.asset_id),
+                        FirewallaAccessPointUplinkSpeedSensor(entry, ap.asset_id),
+                        FirewallaAccessPointActiveConnectionsSensor(entry, ap.asset_id),
+                        FirewallaAccessPointLoadAverageSensor(entry, ap.asset_id),
+                        FirewallaAccessPointFreeStorageSensor(entry, ap.asset_id),
+                        FirewallaAccessPointLastFirmwareUpdateSensor(
+                            entry, ap.asset_id
+                        ),
+                        FirewallaAccessPointLastConfigAppliedSensor(entry, ap.asset_id),
+                    )
+                )
             if (live := wireless_manager.get_access_point_live(ap.asset_id)) is None:
                 continue
-            for port_name in live.ports:
-                key = (ap.asset_id, port_name)
-                if key in added_ap_ports:
+            for band in live.bands:
+                band_key = (ap.asset_id, band)
+                if band_key in added_ap_bands:
                     continue
-                added_ap_ports.add(key)
+                added_ap_bands.add(band_key)
+                new_entities.extend(
+                    (
+                        FirewallaAccessPointBandClientsSensor(entry, ap.asset_id, band),
+                        FirewallaAccessPointChannelUtilizationSensor(
+                            entry, ap.asset_id, band
+                        ),
+                        FirewallaAccessPointRadioTemperatureSensor(
+                            entry, ap.asset_id, band
+                        ),
+                    )
+                )
+            for port_name in live.ports:
+                port_key = (ap.asset_id, port_name)
+                if port_key in added_ap_ports:
+                    continue
+                added_ap_ports.add(port_key)
                 new_entities.extend(
                     (
                         FirewallaAccessPointPortSpeedSensor(
@@ -311,40 +349,7 @@ async def async_setup_entry(
                 )
         return new_entities
 
-    ap_entities: list[SensorEntity] = []
-    for ap in wireless_manager.get_access_points():
-        if not wireless_manager.is_access_point(ap.asset_id):
-            continue
-        ap_entities.extend(
-            (
-                FirewallaAccessPointClientsSensor(entry, ap.asset_id),
-                FirewallaAccessPointCpuUsageSensor(entry, ap.asset_id),
-                FirewallaAccessPointFreeMemorySensor(entry, ap.asset_id),
-                FirewallaAccessPointUptimeSensor(entry, ap.asset_id),
-                FirewallaAccessPointLatencySensor(entry, ap.asset_id),
-                FirewallaAccessPointUplinkMacSensor(entry, ap.asset_id),
-                FirewallaAccessPointUplinkSpeedSensor(entry, ap.asset_id),
-                FirewallaAccessPointActiveConnectionsSensor(entry, ap.asset_id),
-                FirewallaAccessPointLoadAverageSensor(entry, ap.asset_id),
-                FirewallaAccessPointFreeStorageSensor(entry, ap.asset_id),
-                FirewallaAccessPointLastFirmwareUpdateSensor(entry, ap.asset_id),
-                FirewallaAccessPointLastConfigAppliedSensor(entry, ap.asset_id),
-            )
-        )
-        if (live := wireless_manager.get_access_point_live(ap.asset_id)) is not None:
-            for band in live.bands:
-                ap_entities.extend(
-                    (
-                        FirewallaAccessPointBandClientsSensor(entry, ap.asset_id, band),
-                        FirewallaAccessPointChannelUtilizationSensor(
-                            entry, ap.asset_id, band
-                        ),
-                        FirewallaAccessPointRadioTemperatureSensor(
-                            entry, ap.asset_id, band
-                        ),
-                    )
-                )
-    ap_entities.extend(_collect_new_ap_port_sensors())
+    ap_entities = _collect_new_ap_sensors()
 
     ssid_entities: list[SensorEntity] = []
     if get_enabled_ssid_entities(entry.options):
@@ -411,7 +416,7 @@ async def async_setup_entry(
         new_entities: list[SensorEntity] = [
             *_collect_new_disk_mount_sensors(),
             *_collect_new_system_port_sensors(),
-            *_collect_new_ap_port_sensors(),
+            *_collect_new_ap_sensors(),
         ]
         if new_entities:
             async_add_entities(new_entities)

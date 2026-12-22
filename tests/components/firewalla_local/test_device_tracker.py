@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -45,6 +47,10 @@ from custom_components.firewalla_local.const import (
 )
 from custom_components.firewalla_local.helpers.device_registry import (
     async_get_entry_device,
+    async_get_entry_device_by_connection,
+    async_remove_entry_device,
+    device_belongs_to_entry,
+    find_other_device_with_connection,
 )
 from custom_components.firewalla_local.models import (
     FirewallaApplianceIdentityInput,
@@ -54,6 +60,7 @@ from custom_components.firewalla_local.models import (
 )
 
 _PATCHED_NOW = datetime(2026, 3, 22, 17, 10, tzinfo=UTC)
+_SINGLE_ENTRY_DEVICE_MODEL = hasattr(dr.DeviceEntry, "config_entry_id")
 
 
 def _device_tracker_registry_entry(hass: HomeAssistant, entry_id: str):
@@ -874,10 +881,24 @@ async def test_wifi_client_trackers_creation_dedupe_attributes_and_state(
         assert _tracked_client_device(hass, entry, "02:00:00:00:AA:01") is not None
 
         # Auto: hidden + enabled + NO tracked-client device;
-        # AA:02 attached to foreign device.
+        # AA:02 links to foreign device on multi-entry HA, or its own MAC-only
+        # device on single-entry HA (2026.10+).
         assert auto_attached_entry.hidden_by == RegistryEntryHider.INTEGRATION
         assert auto_attached_entry.disabled_by is None
-        assert auto_attached_entry.device_id == foreign_device.id
+        if _SINGLE_ENTRY_DEVICE_MODEL:
+            device_registry = dr.async_get(hass)
+            assert auto_attached_entry.device_id is not None
+            assert auto_attached_entry.device_id != foreign_device.id
+            auto_device = device_registry.async_get(auto_attached_entry.device_id)
+            assert auto_device is not None
+            assert device_belongs_to_entry(auto_device, entry.entry_id)
+            assert (
+                dr.CONNECTION_NETWORK_MAC,
+                "02:00:00:00:aa:02",
+            ) in auto_device.connections
+            assert not auto_device.identifiers
+        else:
+            assert auto_attached_entry.device_id == foreign_device.id
         assert _tracked_client_device(hass, entry, "02:00:00:00:AA:02") is None
 
         assert auto_standalone_entry.hidden_by == RegistryEntryHider.INTEGRATION
@@ -933,7 +954,12 @@ async def test_wifi_client_trackers_creation_dedupe_attributes_and_state(
             auto_attached_entry.entity_id
         )
         assert reloaded_auto_attached is not None
-        assert reloaded_auto_attached.device_id == foreign_device.id
+        expected_auto_device_id = (
+            auto_attached_entry.device_id
+            if _SINGLE_ENTRY_DEVICE_MODEL
+            else foreign_device.id
+        )
+        assert reloaded_auto_attached.device_id == expected_auto_device_id
 
 
 async def test_wifi_client_trackers_dynamic_add_and_reconcile_rules(
@@ -1140,6 +1166,13 @@ async def test_wifi_client_trackers_dynamic_add_and_reconcile_rules(
         )
 
 
+@pytest.mark.skipif(
+    _SINGLE_ENTRY_DEVICE_MODEL,
+    reason=(
+        "Multi-entry foreign device unlinking only applies when DeviceEntry "
+        "supports multiple config entries (HA < 2026.10)"
+    ),
+)
 async def test_auto_tracker_removal_unlinks_foreign_device_only_when_empty(
     hass: HomeAssistant,
 ) -> None:
@@ -1520,7 +1553,7 @@ async def test_auto_tracker_removal_deletes_sole_owner_device(
         # Sole-owner device with a remaining Firewalla entity stays intact.
         kept_after = device_registry.async_get(sole_kept_device.id)
         assert kept_after is not None
-        assert entry.entry_id in kept_after.config_entries
+        assert device_belongs_to_entry(kept_after, entry.entry_id)
 
         # Host-gone case on a sole-owner MAC-only device also deletes it.
         sole_host_gone_device = device_registry.async_get_or_create(
@@ -1539,7 +1572,7 @@ async def test_auto_tracker_removal_deletes_sole_owner_device(
         await im.async_reconcile_device_tracker_entities(
             (),
             wifi_client_trackers_enabled=True,
-            known_host_macs=frozenset(),
+            known_host_macs=frozenset({"02:00:00:00:aa:01"}),
         )
         assert entity_registry.async_get(host_gone_tracker.entity_id) is None
         assert device_registry.async_get(sole_host_gone_device.id) is None
@@ -1668,3 +1701,375 @@ async def test_unpicking_wifi_client_preserves_tracker_entity_id(
         assert state is not None
         assert state.state == STATE_HOME
         assert state.attributes[ATTR_DEVICE_TRACKER_SSID] == "StudioWifi"
+
+
+async def test_device_registry_lifecycle_emits_no_deprecation_reports(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify D4: registry lifecycle paths emit no frame deprecation reports."""
+    from homeassistant.helpers import frame as ha_frame
+
+    from custom_components.firewalla_local.device_tracker import FirewallaDeviceTracker
+
+    device_registry = dr.async_get(hass)
+    foreign_entry = MockConfigEntry(domain="upnp", unique_id="foreign-ap-owner")
+    foreign_entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=foreign_entry.entry_id,
+        identifiers={("upnp", "foreign-ap-colliding")},
+        connections={(dr.CONNECTION_NETWORK_MAC, "02:00:00:00:01:02")},
+        name="Foreign AP",
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:01"],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    host_picked = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:01",
+        host_name="Picked Phone",
+        ip_address="192.0.2.11",
+        group_name=None,
+        network_name="LAN",
+        connection_type="phone",
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    host_auto = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:02",
+        host_name="Auto Phone",
+        ip_address="192.0.2.12",
+        group_name=None,
+        network_name="LAN",
+        connection_type="phone",
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    payload_initial: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                    "02:00:00:00:01:02": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Colliding AP"},
+                    },
+                }
+            }
+        },
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:02",
+                "staInfo": {"assetUID": "02:00:00:00:01:01", "ssid": "StudioWifi"},
+            }
+        ],
+    }
+    payload_after_prune: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    }
+                }
+            }
+        },
+        "hosts": [{"mac": "02:00:00:00:AA:01"}],
+    }
+
+    real_report_usage = ha_frame.report_usage
+    frame_reports: list[str] = []
+
+    def _recording_report_usage(*args: object, **kwargs: object) -> None:
+        what = str(args[0] if args else kwargs.get("what", ""))
+        frame_reports.append(what)
+        real_report_usage(*args, **kwargs)  # type: ignore[arg-type]
+
+    with (
+        caplog.at_level("WARNING", logger="homeassistant.helpers.frame"),
+        patch(
+            "homeassistant.helpers.frame.report_usage",
+            side_effect=_recording_report_usage,
+        ),
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(side_effect=[payload_initial, payload_after_prune]),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            side_effect=[
+                _snapshot_with_hosts(host_picked, host_auto),
+                _snapshot_with_hosts(host_picked),
+            ],
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        # Exercise FirewallaDeviceTracker.find_device_entry on an auto tracker.
+        auto_tracker = FirewallaDeviceTracker(entry, "02:00:00:00:AA:02")
+        auto_tracker.hass = hass
+        assert auto_tracker.find_device_entry() is None
+
+        # Create a sole-owner MAC-only device and an auto-tracker on it so
+        # reconciliation exercises device_belongs_to_entry + async_remove_entry_device.
+        sole_device = device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            connections={(dr.CONNECTION_NETWORK_MAC, "02:00:00:00:aa:09")},
+            name="Sole Temp Client",
+        )
+        entity_registry = er.async_get(hass)
+        entity_registry.async_get_or_create(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_02:00:00:00:AA:09_device_tracker",
+            config_entry=entry,
+            device_id=sole_device.id,
+        )
+
+        # Unpick AA:01 and disable Wi-Fi trackers so reload prunes the removed AP,
+        # the unpicked tracked-client device, and the sole-owner auto-tracker device.
+        hass.config_entries.async_update_entry(
+            entry,
+            options={
+                CONF_DEVICE_TRACKERS: [],
+                CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+                CONF_WIFI_CLIENT_TRACKERS: False,
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert device_registry.async_get(sole_device.id) is None
+    assert [r for r in caplog.records if r.name == "homeassistant.helpers.frame"] == []
+    assert frame_reports == []
+
+
+def test_device_registry_helpers_feature_detection_both_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify D4 helpers support both multi-entry and single-entry models."""
+    from custom_components.firewalla_local.helpers import (
+        device_registry as dr_helpers,
+    )
+
+    connection = (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:aa:01")
+    single_dev = SimpleNamespace(
+        id="dev-1",
+        config_entry_id="entry-1",
+        config_entries={"entry-other"},
+    )
+    multi_dev = SimpleNamespace(
+        id="dev-2",
+        config_entries={"entry-1", "entry-2"},
+    )
+
+    # Single-entry model checks config_entry_id without reading config_entries.
+    assert device_belongs_to_entry(single_dev, "entry-1") is True
+    assert device_belongs_to_entry(single_dev, "entry-other") is False
+    # Multi-entry fallback checks config_entries.
+    assert device_belongs_to_entry(multi_dev, "entry-1") is True
+    assert device_belongs_to_entry(multi_dev, "entry-3") is False
+
+    # 2026.10+ registry path: async_get_device_by_connection & async_get_devices.
+    single_reg = MagicMock(
+        spec=[
+            "async_get_device_by_connection",
+            "async_get_devices",
+            "async_remove_device",
+        ]
+    )
+    single_reg.async_get_device_by_connection.return_value = single_dev
+    single_reg.async_get_devices.return_value = [single_dev, multi_dev]
+    assert (
+        async_get_entry_device_by_connection(single_reg, connection, "entry-1")
+        is single_dev
+    )
+    single_reg.async_get_device_by_connection.assert_called_once_with(
+        connection, "entry-1"
+    )
+    assert (
+        find_other_device_with_connection(single_reg, connection, "dev-1") is multi_dev
+    )
+    single_reg.async_get_devices.assert_called_once_with(connections={connection})
+
+    # 2026.2 fallback path: async_get_device(connections=...).
+    multi_reg = MagicMock(spec=["async_get_device", "async_update_device"])
+    multi_reg.async_get_device.return_value = multi_dev
+    assert (
+        async_get_entry_device_by_connection(multi_reg, connection, "entry-1")
+        is multi_dev
+    )
+    multi_reg.async_get_device.assert_called_once_with(connections={connection})
+    assert (
+        find_other_device_with_connection(multi_reg, connection, "dev-1") is multi_dev
+    )
+    assert find_other_device_with_connection(multi_reg, connection, "dev-2") is None
+
+    # async_remove_entry_device: single-entry vs multi-entry DeviceEntry shape.
+    monkeypatch.setattr(
+        dr_helpers.dr,
+        "DeviceEntry",
+        type("SingleEntryDevice", (), {"config_entry_id": None}),
+    )
+    async_remove_entry_device(single_reg, "dev-1", "entry-1")
+    single_reg.async_remove_device.assert_called_once_with("dev-1")
+
+    monkeypatch.setattr(
+        dr_helpers.dr,
+        "DeviceEntry",
+        type("MultiEntryDevice", (), {"config_entries": set()}),
+    )
+    async_remove_entry_device(multi_reg, "dev-2", "entry-1")
+    multi_reg.async_update_device.assert_called_once_with(
+        "dev-2", remove_config_entry_id="entry-1"
+    )
+
+
+async def test_auto_tracker_empty_inventory_keeps_trackers_and_option_off_removes(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verify D1: empty inventory keeps auto trackers/devices; option off removes."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:01"],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    host_picked = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:01",
+        host_name="Picked Phone",
+        ip_address="192.0.2.11",
+        group_name=None,
+        network_name="LAN",
+        connection_type="phone",
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {},
+        "hosts": [],
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(host_picked),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        device_registry = dr.async_get(hass)
+        entity_registry = er.async_get(hass)
+        auto_devices = []
+        auto_trackers = []
+        for idx, mac in enumerate(("02:00:00:00:AA:02", "02:00:00:00:AA:03"), start=1):
+            dev = device_registry.async_get_or_create(
+                config_entry_id=entry.entry_id,
+                connections={(dr.CONNECTION_NETWORK_MAC, mac.lower())},
+                name=f"Auto Client {idx}",
+            )
+            tracker = entity_registry.async_get_or_create(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_{mac}_device_tracker",
+                config_entry=entry,
+                device_id=dev.id,
+            )
+            auto_devices.append(dev)
+            auto_trackers.append(tracker)
+
+        im = entry.runtime_data.integration_manager
+        with caplog.at_level("DEBUG", logger="custom_components.firewalla_local"):
+            caplog.clear()
+            await im.async_reconcile_device_tracker_entities(
+                ("02:00:00:00:AA:01",),
+                wifi_client_trackers_enabled=True,
+                known_host_macs=frozenset(),
+            )
+
+        skip_logs = [
+            record
+            for record in caplog.records
+            if "host inventory is empty" in record.message
+        ]
+        assert len(skip_logs) == 1
+        for tracker, dev in zip(auto_trackers, auto_devices, strict=True):
+            assert entity_registry.async_get(tracker.entity_id) is not None
+            assert device_registry.async_get(dev.id) is not None
+
+        # Turning the option off removes all auto trackers and their devices
+        # even when known_host_macs is empty.
+        await im.async_reconcile_device_tracker_entities(
+            ("02:00:00:00:AA:01",),
+            wifi_client_trackers_enabled=False,
+            known_host_macs=frozenset(),
+        )
+        for tracker, dev in zip(auto_trackers, auto_devices, strict=True):
+            assert entity_registry.async_get(tracker.entity_id) is None
+            assert device_registry.async_get(dev.id) is None
+        assert (
+            entity_registry.async_get_entity_id(
+                "device_tracker",
+                DOMAIN,
+                f"{entry.entry_id}_02:00:00:00:AA:01_device_tracker",
+            )
+            is not None
+        )
