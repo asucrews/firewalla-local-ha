@@ -23,6 +23,7 @@ from ..const import (
     ENTITY_SUFFIX_DEVICE_TRACKER,
     ENTITY_SUFFIX_SENSOR,
     ENTITY_SUFFIX_SWITCH,
+    LOGGER,
     MANUFACTURER,
     PLATFORM_BINARY_SENSOR,
     PLATFORM_DEVICE_TRACKER,
@@ -203,6 +204,17 @@ def _interface_port_number(interface_name: str | None) -> int:
 
 
 _MAX_INTERFACE_PORT: Final = 1 << 30
+_MAC_RE: Final = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")
+
+
+def _valid_formatted_mac(value: str | None) -> str | None:
+    """Return a formatted lowercase MAC address if valid, else None."""
+    if not value:
+        return None
+    formatted = dr.format_mac(value.strip())
+    if _MAC_RE.fullmatch(formatted):
+        return formatted
+    return None
 
 
 class FirewallaIntegrationManager(FirewallaBaseManager):
@@ -2619,6 +2631,8 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             self.build_ap_device_identifier(ap.asset_id) for ap in access_points
         }
 
+        wireless_manager = getattr(self.coordinator, "wireless_manager", None)
+
         for ap in access_points:
             device_name = self._build_ap_device_name(ap)
             device = device_registry.async_get_or_create(
@@ -2634,7 +2648,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             )
 
             if device.name_by_user is None and device.name != device_name:
-                device_registry.async_update_device(
+                updated_device = device_registry.async_update_device(
                     device.id,
                     name=device_name,
                     manufacturer=MANUFACTURER,
@@ -2642,6 +2656,36 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                     serial_number=dr.format_mac(ap.asset_id),
                     via_device_id=router_device.id,
                 )
+                if updated_device is not None:
+                    device = updated_device
+
+            asset_mac = _valid_formatted_mac(ap.asset_id)
+            if (
+                asset_mac is None
+                and wireless_manager is not None
+                and (live := wireless_manager.get_access_point_live(ap.asset_id))
+                is not None
+            ):
+                asset_mac = _valid_formatted_mac(live.mac)
+
+            if asset_mac is not None:
+                connection = (dr.CONNECTION_NETWORK_MAC, asset_mac)
+                if connection not in device.connections:
+                    existing = device_registry.async_get_device(
+                        connections={connection}
+                    )
+                    if existing is not None and existing.id != device.id:
+                        LOGGER.debug(
+                            "Skipping MAC connection for Firewalla asset %s; "
+                            "already owned by device %s",
+                            ap.asset_id,
+                            existing.id,
+                        )
+                    else:
+                        device_registry.async_update_device(
+                            device.id,
+                            merge_connections={connection},
+                        )
 
         # Prune devices not owned by this reconciler. Each device family
         # (tracked-client, AP) must explicitly skip the others to avoid
