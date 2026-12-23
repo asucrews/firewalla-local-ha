@@ -514,6 +514,21 @@
           "ports": {
             "name": "Ports"
           },
+          "uplink_port": {
+            "name": "Uplink port"
+          },
+          "upstream_type": {
+            "name": "Upstream type"
+          },
+          "upstream_mac": {
+            "name": "Upstream MAC"
+          },
+          "upstream_name": {
+            "name": "Upstream name"
+          },
+          "upstream_port": {
+            "name": "Upstream port"
+          },
           "purpose": {
             "name": "Purpose",
             "state": {
@@ -821,6 +836,15 @@
           },
           "is_wired": {
             "name": "Wired"
+          },
+          "switch_mac": {
+            "name": "Switch MAC"
+          },
+          "switch_name": {
+            "name": "Switch name"
+          },
+          "switch_port": {
+            "name": "Switch port"
           }
         }
       }

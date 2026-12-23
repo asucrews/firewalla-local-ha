@@ -18,7 +18,10 @@ from .const import (
     ATTR_DEVICE_TRACKER_BSSID,
     ATTR_DEVICE_TRACKER_IS_WIRED,
     ATTR_DEVICE_TRACKER_SSID,
+    ATTR_DEVICE_TRACKER_SWITCH_MAC,
+    ATTR_DEVICE_TRACKER_SWITCH_PORT,
     ATTR_INTEGRATION,
+    ATTR_SWITCH_NAME,
     ATTR_WATCHED_DEVICE_CONNECTION_TYPE,
     ATTR_WATCHED_DEVICE_HOST_GROUP,
     ATTR_WATCHED_DEVICE_DNS_DOMAIN,
@@ -326,4 +329,12 @@ class FirewallaDeviceTracker(
             attributes[ATTR_DEVICE_TRACKER_SSID] = sta.ssid
             attributes[ATTR_DEVICE_TRACKER_BAND] = sta.band
             attributes[ATTR_DEVICE_TRACKER_IS_WIRED] = False
+        elif (
+            wired := self.wireless_manager.get_wired_attachment(self._mac)
+        ) is not None:
+            attributes[ATTR_DEVICE_TRACKER_SWITCH_MAC] = wired.switch_mac
+            attributes[ATTR_SWITCH_NAME] = wired.switch_name
+            if wired.switch_port is not None:
+                attributes[ATTR_DEVICE_TRACKER_SWITCH_PORT] = wired.switch_port
+            attributes[ATTR_DEVICE_TRACKER_IS_WIRED] = True
         return attributes

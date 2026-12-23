@@ -68,6 +68,11 @@ from custom_components.firewalla_local.const import (
     ATTR_SWITCH_MODEL,
     ATTR_SWITCH_NAME,
     ATTR_SWITCH_PORTS,
+    ATTR_SWITCH_UPLINK_PORT,
+    ATTR_SWITCH_UPSTREAM_MAC,
+    ATTR_SWITCH_UPSTREAM_NAME,
+    ATTR_SWITCH_UPSTREAM_PORT,
+    ATTR_SWITCH_UPSTREAM_TYPE,
     ATTR_SYSTEM_AUTO_UPGRADE,
     ATTR_SYSTEM_BLUETOOTH_MAC,
     ATTR_SYSTEM_DOH_KILL_SWITCH,
@@ -3416,3 +3421,155 @@ async def test_system_status_exposes_settings_attributes(hass: HomeAssistant) ->
     assert present_state.attributes[ATTR_SYSTEM_REMOTE_SUPPORT] is False
     assert present_state.attributes[ATTR_SYSTEM_RELEASE_TYPE] == "production"
     assert present_state.attributes[ATTR_SYSTEM_AUTO_UPGRADE] is False
+
+
+async def test_switch_status_exposes_uplink_and_upstream_attributes_d8(
+    hass: HomeAssistant,
+) -> None:
+    """Test D8 Switch Status uplink/upstream attrs, absent when missing, and D2 drop."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-switch-uplink",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-switch-uplink",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    apc_section: dict[str, object] = {
+        "apc": {
+            "assets": {
+                "02:00:00:00:02:01": {
+                    "model": "fwsw-B",
+                    "sysConfig": {"name": "Core Switch"},
+                },
+                "02-00-00-00-03-01": {
+                    "model": "fwsw-B",
+                    "sysConfig": {"name": "Desk Switch"},
+                },
+                "02:00:00:00:04:01": {
+                    "model": "fwsw-B",
+                    "sysConfig": {"name": "Offline Tree Switch"},
+                },
+            }
+        }
+    }
+    payload_with_tree: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": apc_section,
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "name": "Router Box",
+                        "mac": "02:00:00:00:00:01",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "name": "Core Switch Tree",
+                                "mac": "02:00:00:00:02:01",
+                                "parent_port": "eth3",
+                                "child_port": "1",
+                                "children": [
+                                    {
+                                        "type": "switch",
+                                        "name": "Desk Switch Tree",
+                                        "mac": "02:00:00:00:03:01",
+                                        "parent_port": "4",
+                                        "child_port": "1",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+    payload_missing_tree: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": apc_section,
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(
+                side_effect=[
+                    payload_with_tree,
+                    payload_missing_tree,
+                    payload_missing_tree,
+                    payload_missing_tree,
+                ]
+            ),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(_box_host()),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        sw1 = _binary_sensor_state_for_unique_suffix(
+            hass, "_ap_02:00:00:00:02:01_system_status_binary_sensor"
+        )
+        assert sw1.attributes[ATTR_SWITCH_UPLINK_PORT] == 1
+        assert sw1.attributes[ATTR_SWITCH_UPSTREAM_TYPE] == "box"
+        assert sw1.attributes[ATTR_SWITCH_UPSTREAM_MAC] == "02:00:00:00:00:01"
+        assert sw1.attributes[ATTR_SWITCH_UPSTREAM_NAME] == "Router Box"
+        assert sw1.attributes[ATTR_SWITCH_UPSTREAM_PORT] == "eth3"
+
+        # Daisy-chained switch matched by normalized MAC (dashes vs colons).
+        sw2 = _binary_sensor_state_for_unique_suffix(
+            hass, "_ap_02-00-00-00-03-01_system_status_binary_sensor"
+        )
+        assert sw2.attributes[ATTR_SWITCH_UPLINK_PORT] == 1
+        assert sw2.attributes[ATTR_SWITCH_UPSTREAM_TYPE] == "switch"
+        assert sw2.attributes[ATTR_SWITCH_UPSTREAM_MAC] == "02:00:00:00:02:01"
+        assert sw2.attributes[ATTR_SWITCH_UPSTREAM_NAME] == "Core Switch"
+        assert sw2.attributes[ATTR_SWITCH_UPSTREAM_PORT] == 4
+
+        # Switch absent from tree -> uplink keys absent.
+        sw3 = _binary_sensor_state_for_unique_suffix(
+            hass, "_ap_02:00:00:00:04:01_system_status_binary_sensor"
+        )
+        for attr in (
+            ATTR_SWITCH_UPLINK_PORT,
+            ATTR_SWITCH_UPSTREAM_TYPE,
+            ATTR_SWITCH_UPSTREAM_MAC,
+            ATTR_SWITCH_UPSTREAM_NAME,
+            ATTR_SWITCH_UPSTREAM_PORT,
+        ):
+            assert attr not in sw3.attributes
+
+        # D2 retention: 2 missing polls keep uplink attributes; 3rd drops them.
+        for _ in range(2):
+            await entry.runtime_data.coordinator.async_refresh()
+            await hass.async_block_till_done()
+            retained = _binary_sensor_state_for_unique_suffix(
+                hass, "_ap_02:00:00:00:02:01_system_status_binary_sensor"
+            )
+            assert retained.attributes[ATTR_SWITCH_UPLINK_PORT] == 1
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        dropped = _binary_sensor_state_for_unique_suffix(
+            hass, "_ap_02:00:00:00:02:01_system_status_binary_sensor"
+        )
+        for attr in (
+            ATTR_SWITCH_UPLINK_PORT,
+            ATTR_SWITCH_UPSTREAM_TYPE,
+            ATTR_SWITCH_UPSTREAM_MAC,
+            ATTR_SWITCH_UPSTREAM_NAME,
+            ATTR_SWITCH_UPSTREAM_PORT,
+        ):
+            assert attr not in dropped.attributes

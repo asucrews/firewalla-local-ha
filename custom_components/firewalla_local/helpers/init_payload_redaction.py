@@ -15,7 +15,8 @@ new fields may appear that are not covered here. Treat the output as
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Final
 
@@ -119,6 +120,210 @@ _ALARM_SENSITIVE_KEYS: Final = frozenset(
         "p.dest.latitude",
         "p.dest.longitude",
     }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _AllowlistSpec:
+    """Declarative allowlist schema for redacting switchTopology and switchInfo."""
+
+    scalar_keys: frozenset[str] = frozenset()
+    mac_keys: frozenset[str] = frozenset()
+    nested_specs: dict[str, _AllowlistSpec] = field(default_factory=dict)
+    list_specs: dict[str, _AllowlistSpec] = field(default_factory=dict)
+    scalar_list_keys: frozenset[str] = frozenset()
+    custom_handlers: dict[str, Callable[[Any, _RedactionContext], Any]] = field(
+        default_factory=dict
+    )
+
+
+_TOPOLOGY_NODE_SPEC: Final = _AllowlistSpec(
+    scalar_keys=frozenset(
+        {
+            "type",
+            "connectiontype",
+            "parent_port",
+            "child_port",
+            "band",
+            "rssi",
+        }
+    ),
+    mac_keys=frozenset({"mac"}),
+)
+_TOPOLOGY_NODE_SPEC.list_specs["children"] = _TOPOLOGY_NODE_SPEC
+
+_SWITCH_TOPOLOGY_INFO_SPEC: Final = _AllowlistSpec(
+    list_specs={"tree": _TOPOLOGY_NODE_SPEC},
+)
+_SWITCH_TOPOLOGY_SPEC: Final = _AllowlistSpec(
+    nested_specs={"info": _SWITCH_TOPOLOGY_INFO_SPEC},
+    scalar_list_keys=frozenset({"errors"}),
+)
+
+_SWITCH_FIRMWARE_PARTITION_SPEC: Final = _AllowlistSpec(
+    scalar_keys=frozenset(
+        {
+            "version",
+            "firmwareversion",
+            "fwversion",
+            "size",
+            "imagesize",
+            "created",
+            "createdat",
+            "createdtime",
+            "createtime",
+            "buildtime",
+            "timestamp",
+            "ts",
+            "active",
+            "partition",
+            "slot",
+        }
+    ),
+)
+
+
+def _redact_firmware_info(value: Any, context: _RedactionContext) -> Any:
+    """Redact switchInfo.firmwareInfo partitions while keeping version/size/times."""
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [
+            _redact_allowlisted_mapping(item, _SWITCH_FIRMWARE_PARTITION_SPEC, context)
+            if isinstance(item, Mapping)
+            else _REDACTED
+            for item in value
+        ]
+    if not isinstance(value, Mapping):
+        return _REDACTED
+
+    redacted: dict[str, Any] = {}
+    for key, item in value.items():
+        redacted_key = _redact_key(key, context)
+        key_lower = key.lower() if isinstance(key, str) else ""
+        if isinstance(item, (Mapping, list)):
+            redacted[redacted_key] = _redact_firmware_info(item, context)
+        elif key_lower in _SWITCH_FIRMWARE_PARTITION_SPEC.scalar_keys:
+            redacted[redacted_key] = _redact_scalar(item, context)
+        else:
+            redacted[redacted_key] = _REDACTED
+    return redacted
+
+
+_SWITCH_INFO_RECORD_SPEC: Final = _AllowlistSpec(
+    scalar_keys=frozenset(
+        {
+            "ts",
+            "sysuptime",
+            "procuptime",
+            "version",
+            "model",
+            "fwswitchlastupdated",
+            "epoch",
+            "lastconfigts",
+            "lastconfigapplyts",
+            "activebranch",
+            "buildtime",
+            "aclcount",
+            "maxaclcount",
+            "aclnecessarycount",
+            "aclaccountingcount",
+            "dhcpsnp",
+            "systemled",
+            "faultled",
+            "snosbspversion",
+            "healthy",
+        }
+    ),
+    mac_keys=frozenset({"mac"}),
+    nested_specs={
+        "systemstatus": _AllowlistSpec(
+            scalar_keys=frozenset(
+                {
+                    "firmwareversion",
+                    "modelname",
+                    "devicename",
+                    "uptime",
+                    "systemdatetime",
+                    "budgetutil",
+                    "powerdraw",
+                    "hardwareversion",
+                    "fanstatus",
+                    "temperature",
+                    "protocolversion",
+                }
+            ),
+            mac_keys=frozenset({"macaddress"}),
+            nested_specs={
+                "cpuutil": _AllowlistSpec(
+                    scalar_keys=frozenset(
+                        {
+                            "usr",
+                            "nice",
+                            "sys",
+                            "iowait",
+                            "irq",
+                            "soft",
+                            "steal",
+                            "guest",
+                            "idle",
+                        }
+                    )
+                ),
+                "memutil": _AllowlistSpec(
+                    scalar_keys=frozenset(
+                        {"total", "used", "free", "shared", "buffers"}
+                    )
+                ),
+            },
+        ),
+    },
+    list_specs={
+        "mac_addresses": _AllowlistSpec(
+            scalar_keys=frozenset({"vlanid", "portid"}),
+            mac_keys=frozenset({"mac"}),
+        ),
+        "lldps": _AllowlistSpec(
+            scalar_keys=frozenset({"port", "chassis_type", "remote_type"}),
+            mac_keys=frozenset({"chassis_id"}),
+            nested_specs={
+                "capability_enabled": _AllowlistSpec(
+                    scalar_keys=frozenset({"bridge", "wlan_access_point", "router"})
+                )
+            },
+        ),
+        "ports": _AllowlistSpec(
+            scalar_keys=frozenset(
+                {
+                    "port",
+                    "linkup",
+                    "linkspeed",
+                    "poestatus",
+                    "txbytes",
+                    "rxbytes",
+                    "txdiscardframes",
+                    "rxdiscardframes",
+                    "txerrorframes",
+                    "rxerrorframes",
+                    "txunicastframes",
+                    "rxunicastframes",
+                    "txmulticastframes",
+                    "rxmulticastframes",
+                    "txbroadcastframes",
+                    "rxbroadcastframes",
+                    "statssincets",
+                    "mtu",
+                    "connectortype",
+                    "nominalbitrate",
+                    "vendoroui",
+                }
+            ),
+            nested_specs={
+                "stp": _AllowlistSpec(scalar_keys=frozenset({"portrole", "portstate"}))
+            },
+        ),
+    },
+    custom_handlers={"firmwareinfo": _redact_firmware_info},
 )
 
 # Top-level sections that are not relevant to the wireless/AP7 investigation
@@ -408,6 +613,122 @@ def _redact_value(
     return _redact_scalar(value, context)
 
 
+def _redact_allowlisted_mapping(
+    mapping: Mapping[str, Any],
+    spec: _AllowlistSpec,
+    context: _RedactionContext,
+) -> dict[str, Any]:
+    """Redact one mapping using a strict key allowlist.
+
+    Keys outside the allowlist retain their key name (with pattern redaction)
+    while their values become ``**REDACTED**``.
+    """
+    redacted: dict[str, Any] = {}
+    for key, value in mapping.items():
+        redacted_key = _redact_key(key, context)
+        key_lower = key.lower() if isinstance(key, str) else ""
+
+        if key_lower in spec.mac_keys:
+            redacted[redacted_key] = context.redact_sensitive_value(value)
+        elif key_lower in spec.custom_handlers:
+            redacted[redacted_key] = spec.custom_handlers[key_lower](value, context)
+        elif key_lower in spec.nested_specs:
+            if value is None:
+                redacted[redacted_key] = None
+            elif isinstance(value, Mapping):
+                redacted[redacted_key] = _redact_allowlisted_mapping(
+                    value, spec.nested_specs[key_lower], context
+                )
+            else:
+                redacted[redacted_key] = _REDACTED
+        elif key_lower in spec.list_specs:
+            if value is None:
+                redacted[redacted_key] = None
+            elif isinstance(value, list):
+                item_spec = spec.list_specs[key_lower]
+                redacted[redacted_key] = [
+                    _redact_allowlisted_mapping(item, item_spec, context)
+                    if isinstance(item, Mapping)
+                    else _REDACTED
+                    for item in value
+                ]
+            else:
+                redacted[redacted_key] = _REDACTED
+        elif key_lower in spec.scalar_list_keys:
+            if value is None:
+                redacted[redacted_key] = None
+            elif isinstance(value, list):
+                redacted[redacted_key] = [
+                    _REDACTED
+                    if isinstance(item, (Mapping, list))
+                    else _redact_scalar(item, context)
+                    for item in value
+                ]
+            else:
+                redacted[redacted_key] = _REDACTED
+        elif key_lower in spec.scalar_keys:
+            if isinstance(value, (Mapping, list)):
+                redacted[redacted_key] = _REDACTED
+            else:
+                redacted[redacted_key] = _redact_scalar(value, context)
+        else:
+            redacted[redacted_key] = _REDACTED
+    return redacted
+
+
+def _redact_switch_topology(value: Any, context: _RedactionContext) -> Any:
+    """Redact switchTopology using the U5 allowlist."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        return _REDACTED
+    return _redact_allowlisted_mapping(value, _SWITCH_TOPOLOGY_SPEC, context)
+
+
+def _redact_switch_info(value: Any, context: _RedactionContext) -> Any:
+    """Redact switchInfo using the U5 allowlist."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        return _REDACTED
+
+    redacted: dict[str, Any] = {}
+    for key, item in value.items():
+        redacted_key = _redact_key(key, context)
+        key_lower = key.lower() if isinstance(key, str) else ""
+        if key_lower == "info":
+            if item is None:
+                redacted[redacted_key] = None
+            elif isinstance(item, Mapping):
+                redacted[redacted_key] = {
+                    _redact_key(switch_key, context): (
+                        _redact_allowlisted_mapping(
+                            switch_record, _SWITCH_INFO_RECORD_SPEC, context
+                        )
+                        if isinstance(switch_record, Mapping)
+                        else _REDACTED
+                    )
+                    for switch_key, switch_record in item.items()
+                }
+            else:
+                redacted[redacted_key] = _REDACTED
+        elif key_lower == "errors":
+            if item is None:
+                redacted[redacted_key] = None
+            elif isinstance(item, list):
+                redacted[redacted_key] = [
+                    _REDACTED
+                    if isinstance(err, (Mapping, list))
+                    else _redact_scalar(err, context)
+                    for err in item
+                ]
+            else:
+                redacted[redacted_key] = _REDACTED
+        else:
+            redacted[redacted_key] = _REDACTED
+    return redacted
+
+
 def redact_runtime_init_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Return a best-effort redacted copy of the raw runtime init payload."""
     context = _RedactionContext()
@@ -450,10 +771,13 @@ def redact_runtime_init_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
                 for alarm in value
             ]
             continue
-        if key_lower in {"switchtopology", "switchinfo"}:
-            redacted[_redact_key(key, context)] = _redact_payload(
-                value, context, _is_host=True
+        if key_lower == "switchtopology":
+            redacted[_redact_key(key, context)] = _redact_switch_topology(
+                value, context
             )
+            continue
+        if key_lower == "switchinfo":
+            redacted[_redact_key(key, context)] = _redact_switch_info(value, context)
             continue
 
         redacted[_redact_key(key, context)] = _redact_value(

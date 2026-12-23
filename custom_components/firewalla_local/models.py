@@ -2501,3 +2501,27 @@ class FirewallaRuleTemplate:
         if self.alarm_id is not None:
             payload[_CREATE_PAYLOAD_ALARM_ID_KEY] = self.alarm_id
         return payload
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaWiredAttachment:
+    """Normalized wired host attachment under a Firewalla switch from switchTopology."""
+
+    host_mac: str
+    switch_mac: str
+    switch_asset_id: str | None
+    switch_name: str | None
+    switch_port: int | str | None
+
+
+@dataclass(slots=True, frozen=True)
+class FirewallaSwitchUplink:
+    """Normalized Firewalla switch uplink and upstream node from switchTopology."""
+
+    asset_id: str
+    switch_mac: str
+    uplink_port: int | str | None
+    upstream_type: str | None
+    upstream_mac: str | None
+    upstream_name: str | None
+    upstream_port: int | str | None

@@ -25,8 +25,11 @@ from custom_components.firewalla_local.const import (
     ATTR_DEVICE_TRACKER_BSSID,
     ATTR_DEVICE_TRACKER_IS_WIRED,
     ATTR_DEVICE_TRACKER_SSID,
+    ATTR_DEVICE_TRACKER_SWITCH_MAC,
+    ATTR_DEVICE_TRACKER_SWITCH_PORT,
     ATTR_INTEGRATION,
     ATTR_PURPOSE,
+    ATTR_SWITCH_NAME,
     ATTR_WATCHED_DEVICE_CONNECTION_TYPE,
     ATTR_WATCHED_DEVICE_HOST_GROUP,
     ATTR_WATCHED_DEVICE_IP_ADDRESS,
@@ -2108,3 +2111,253 @@ async def test_auto_tracker_empty_inventory_keeps_trackers_and_option_off_remove
             )
             is not None
         )
+
+
+async def test_device_tracker_wired_switch_attributes_d3_d4_d2(
+    hass: HomeAssistant,
+) -> None:
+    """Test D3/D4/D2 switch attributes on picked device trackers."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: [
+                "02:00:00:00:AA:01",
+                "02:00:00:00:AA:02",
+                "02:00:00:00:AA:03",
+                "02:00:00:00:AA:04",
+                "02:00:00:00:AA:05",
+                "02:00:00:00:AA:06",
+            ],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: False,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    hosts = tuple(
+        FirewallaHostRuntime(
+            mac=mac,
+            host_name=name,
+            ip_address=ip,
+            group_name=None,
+            network_name="LAN",
+            connection_type="wired",
+            last_active=1774285600.0,
+            download_bytes=None,
+            upload_bytes=None,
+            stale=False,
+        )
+        for mac, name, ip in (
+            ("02:00:00:00:AA:01", "Switch Host", "192.0.2.11"),
+            ("02:00:00:00:AA:02", "Box Host", "192.0.2.12"),
+            ("02:00:00:00:AA:03", "AP Wired Host", "192.0.2.13"),
+            ("02:00:00:00:AA:04", "Uplink Host", "192.0.2.14"),
+            ("02:00:00:00:AA:05", "WiFi Host", "192.0.2.15"),
+            ("02:00:00:00:AA:06", "No Port Host", "192.0.2.16"),
+        )
+    )
+    apc_section: dict[str, object] = {
+        "apc": {
+            "assets": {
+                "02:00:00:00:02:01": {
+                    "model": "fwsw-B",
+                    "sysConfig": {"name": "Core Switch"},
+                },
+                "02:00:00:00:01:01": {
+                    "model": "fwap-D",
+                    "sysConfig": {"name": "Lab AP"},
+                },
+            }
+        }
+    }
+    payload_with_tree: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": apc_section,
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:05",
+                "staInfo": {
+                    "assetUID": "02:00:00:00:01:01",
+                    "ssid": "StudioWifi",
+                    "band": "5g",
+                },
+            }
+        ],
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "name": "Router Box",
+                        "mac": "02:00:00:00:00:01",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "name": "Switch Tree Name",
+                                "mac": "02:00:00:00:02:01",
+                                "parent_port": "eth3",
+                                "child_port": "1",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "Switch Host",
+                                        "mac": "02:00:00:00:AA:01",
+                                        "connectionType": "wired",
+                                        "parent_port": "2",
+                                    },
+                                    {
+                                        "type": "device",
+                                        "name": "Uplink Host",
+                                        "mac": "02:00:00:00:AA:04",
+                                        "connectionType": "wired",
+                                        "parent_port": "1",
+                                    },
+                                    {
+                                        "type": "device",
+                                        "name": "WiFi Host",
+                                        "mac": "02:00:00:00:AA:05",
+                                        "connectionType": "wired",
+                                        "parent_port": "3",
+                                    },
+                                    {
+                                        "type": "device",
+                                        "name": "No Port Host",
+                                        "mac": "02:00:00:00:AA:06",
+                                        "connectionType": "wired",
+                                        "parent_port": "",
+                                    },
+                                ],
+                            },
+                            {
+                                "type": "ap",
+                                "name": "Lab AP",
+                                "mac": "02:00:00:00:01:01",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "AP Wired Host",
+                                        "mac": "02:00:00:00:AA:03",
+                                        "connectionType": "wired",
+                                        "parent_port": "eth0",
+                                    }
+                                ],
+                            },
+                            {
+                                "type": "device",
+                                "name": "Box Host",
+                                "mac": "02:00:00:00:AA:02",
+                                "connectionType": "wired",
+                                "parent_port": "eth3",
+                            },
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+    payload_missing_tree: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": apc_section,
+        "hosts": payload_with_tree["hosts"],
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(
+                side_effect=[
+                    payload_with_tree,
+                    payload_missing_tree,
+                    payload_missing_tree,
+                    payload_missing_tree,
+                ]
+            ),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(*hosts),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        # Host behind switch gets all four keys.
+        sw_state = _device_tracker_state_for_unique_suffix(
+            hass, "_02:00:00:00:AA:01_device_tracker"
+        )
+        assert (
+            sw_state.attributes[ATTR_DEVICE_TRACKER_SWITCH_MAC] == "02:00:00:00:02:01"
+        )
+        assert sw_state.attributes[ATTR_SWITCH_NAME] == "Core Switch"
+        assert sw_state.attributes[ATTR_DEVICE_TRACKER_SWITCH_PORT] == 2
+        assert sw_state.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is True
+
+        # Empty parent_port omits switch_port (D14), keeps other 3 keys.
+        no_port_state = _device_tracker_state_for_unique_suffix(
+            hass, "_02:00:00:00:AA:06_device_tracker"
+        )
+        assert (
+            no_port_state.attributes[ATTR_DEVICE_TRACKER_SWITCH_MAC]
+            == "02:00:00:00:02:01"
+        )
+        assert no_port_state.attributes[ATTR_SWITCH_NAME] == "Core Switch"
+        assert ATTR_DEVICE_TRACKER_SWITCH_PORT not in no_port_state.attributes
+        assert no_port_state.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is True
+
+        # Host under box, AP, or uplink port gets no switch_* keys and no is_wired.
+        for suffix in (
+            "_02:00:00:00:AA:02_device_tracker",
+            "_02:00:00:00:AA:03_device_tracker",
+            "_02:00:00:00:AA:04_device_tracker",
+        ):
+            state = _device_tracker_state_for_unique_suffix(hass, suffix)
+            assert ATTR_DEVICE_TRACKER_SWITCH_MAC not in state.attributes
+            assert ATTR_SWITCH_NAME not in state.attributes
+            assert ATTR_DEVICE_TRACKER_SWITCH_PORT not in state.attributes
+            assert ATTR_DEVICE_TRACKER_IS_WIRED not in state.attributes
+
+        # Wi-Fi host keeps Wi-Fi attributes and no switch_* keys.
+        wifi_state = _device_tracker_state_for_unique_suffix(
+            hass, "_02:00:00:00:AA:05_device_tracker"
+        )
+        assert wifi_state.attributes[ATTR_DEVICE_TRACKER_AP_MAC] == "02:00:00:00:01:01"
+        assert wifi_state.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is False
+        assert ATTR_DEVICE_TRACKER_SWITCH_MAC not in wifi_state.attributes
+        assert ATTR_SWITCH_NAME not in wifi_state.attributes
+        assert ATTR_DEVICE_TRACKER_SWITCH_PORT not in wifi_state.attributes
+
+        # D2: missing tree for 1st and 2nd poll retains switch_* attributes; 3rd drops.
+        for _ in range(2):
+            await entry.runtime_data.coordinator.async_refresh()
+            await hass.async_block_till_done()
+            retained = _device_tracker_state_for_unique_suffix(
+                hass, "_02:00:00:00:AA:01_device_tracker"
+            )
+            assert (
+                retained.attributes[ATTR_DEVICE_TRACKER_SWITCH_MAC]
+                == "02:00:00:00:02:01"
+            )
+
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        dropped = _device_tracker_state_for_unique_suffix(
+            hass, "_02:00:00:00:AA:01_device_tracker"
+        )
+        assert ATTR_DEVICE_TRACKER_SWITCH_MAC not in dropped.attributes
+        assert ATTR_SWITCH_NAME not in dropped.attributes
+        assert ATTR_DEVICE_TRACKER_SWITCH_PORT not in dropped.attributes
+        assert ATTR_DEVICE_TRACKER_IS_WIRED not in dropped.attributes

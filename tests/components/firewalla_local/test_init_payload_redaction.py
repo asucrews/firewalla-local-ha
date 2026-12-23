@@ -638,7 +638,14 @@ def test_redact_switch_topology_and_switch_info_preserves_shape() -> None:
                     "name": "Core Switch",
                     "ip": "192.0.2.20",
                     "mac": "02:00:00:00:02:01",
-                    "ports": {"1": {"up": True}},
+                    "ports": [
+                        {
+                            "port": "1",
+                            "linkUp": True,
+                            "linkSpeed": 1000,
+                            "txBytes": 1200,
+                        }
+                    ],
                 },
                 "sw-opaque-1": {
                     "name": "Desk Switch",
@@ -697,7 +704,14 @@ def test_redact_switch_topology_and_switch_info_preserves_shape() -> None:
     assert switch_info[switch_token]["name"] == "**REDACTED**"
     assert switch_info[switch_token]["ip"] == "**REDACTED**"
     assert switch_info[switch_token]["mac"] == switch_token
-    assert switch_info[switch_token]["ports"] == {"1": {"up": True}}
+    assert switch_info[switch_token]["ports"] == [
+        {
+            "port": "1",
+            "linkUp": True,
+            "linkSpeed": 1000,
+            "txBytes": 1200,
+        }
+    ]
     assert switch_info["sw-opaque-1"]["name"] == "**REDACTED**"
     assert switch_info["sw-opaque-1"]["ip"] == "**REDACTED**"
 
@@ -748,3 +762,280 @@ def test_redact_switch_topology_and_switch_info_preserves_shape() -> None:
         "192.0.2.52",
     ):
         assert global_sensitive not in full_serialized
+
+
+def test_redact_switch_topology_and_switch_info_allowlist_u5() -> None:
+    """Test U5 allowlist redacts switchInfo secrets/unknown keys and keeps metrics."""
+    payload = {
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:01",
+                "ip": "192.0.2.51",
+                "name": "Workstation",
+            }
+        ],
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "name": "Synthetic Router",
+                        "mac": "02:00:00:00:00:01",
+                        "ip": "192.0.2.1",
+                        "parent_port": None,
+                        "child_port": "",
+                        "unexpectedNote": "Leak free text",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "name": "Core Switch",
+                                "mac": "02:00:00:00:02:01",
+                                "ip": "192.0.2.20",
+                                "connectionType": "wired",
+                                "parent_port": "eth3",
+                                "child_port": "1",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "Workstation",
+                                        "mac": "02:00:00:00:AA:01",
+                                        "ip": "192.0.2.51",
+                                        "connectionType": "wired",
+                                        "parent_port": "2",
+                                        "child_port": "",
+                                        "futureKey": "Private label",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            },
+            "errors": [],
+        },
+        "switchInfo": {
+            "info": {
+                "02:00:00:00:02:01": {
+                    "ts": 1700000000,
+                    "mac": "02:00:00:00:02:01",
+                    "wgPubKey": "fake-wg-public-key-material",
+                    "sysUptime": 12345,
+                    "procUptime": 12300,
+                    "version": "0.6.35",
+                    "model": "fwsw-B",
+                    "fwswitchLastUpdated": 1699999990,
+                    "epoch": 1700000000,
+                    "lastConfigHash": "deadbeef1234567890",
+                    "lastConfigTs": 1699999000,
+                    "lastConfigApplyTs": 1699999010,
+                    "activeBranch": "main",
+                    "buildTime": 1690000000,
+                    "aclCount": 4,
+                    "maxAclCount": 256,
+                    "aclNecessaryCount": 4,
+                    "aclAccountingCount": 2,
+                    "dhcpsnp": True,
+                    "license": "secret-license-id",
+                    "systemLED": "on",
+                    "faultLED": "off",
+                    "snosMd5": "0123456789abcdef0123456789abcdef",
+                    "snosBspVersion": "1.0.0",
+                    "healthy": "Healthy",
+                    "unknownFutureField": "Sensitive vendor string",
+                    "mac_addresses": [
+                        {
+                            "mac": "02:00:00:00:AA:01",
+                            "vlanId": 10,
+                            "portId": "2",
+                            "extraMacNote": "secret",
+                        }
+                    ],
+                    "lldps": [
+                        {
+                            "port": "1",
+                            "chassis_type": "mac_address",
+                            "chassis_id": "02:00:00:00:00:01",
+                            "remote_id": "eth3-private-id",
+                            "remote_type": "interface_name",
+                            "sys_name": "router.example.lan",
+                            "sys_description": "Private router description",
+                            "capability_enabled": {
+                                "bridge": True,
+                                "wlan_access_point": False,
+                                "router": True,
+                                "customCap": "leak",
+                            },
+                        }
+                    ],
+                    "ports": [
+                        {
+                            "port": "2",
+                            "linkUp": True,
+                            "linkSpeed": 2500,
+                            "poeStatus": "delivering",
+                            "stp": {
+                                "portRole": "designated",
+                                "portState": "forwarding",
+                                "stpNote": "leak",
+                            },
+                            "txBytes": 500000,
+                            "rxBytes": 900000,
+                            "txDiscardFrames": 0,
+                            "rxDiscardFrames": 1,
+                            "txErrorFrames": 0,
+                            "rxErrorFrames": 0,
+                            "txUnicastFrames": 100,
+                            "rxUnicastFrames": 200,
+                            "txMulticastFrames": 10,
+                            "rxMulticastFrames": 20,
+                            "txBroadcastFrames": 5,
+                            "rxBroadcastFrames": 6,
+                            "statsSinceTs": 1699990000,
+                            "mtu": 1500,
+                            "connectorType": "RJ45",
+                            "nominalBitRate": 2500,
+                            "vendorOui": "00:00:00",
+                            "unknownPortKey": "leak",
+                        }
+                    ],
+                    "systemStatus": {
+                        "firmwareVersion": "0.6.35",
+                        "modelName": "FWSW-B",
+                        "deviceName": "Firewalla Switch",
+                        "serialNumber": "SN-SECRET-1234",
+                        "macAddress": "02:00:00:00:02:01",
+                        "uptime": 12345,
+                        "systemDateTime": "2026-12-23T00:00:00Z",
+                        "budgetUtil": 12.5,
+                        "powerDraw": 8.4,
+                        "hardwareVersion": "1.0",
+                        "fanStatus": "ok",
+                        "temperature": 42,
+                        "protocolVersion": "1",
+                        "cpuUtil": {
+                            "usr": 5,
+                            "nice": 0,
+                            "sys": 3,
+                            "iowait": 0,
+                            "irq": 0,
+                            "soft": 1,
+                            "steal": 0,
+                            "guest": 0,
+                            "idle": 91,
+                        },
+                        "memUtil": {
+                            "total": 1024,
+                            "used": 256,
+                            "free": 512,
+                            "shared": 16,
+                            "buffers": 64,
+                        },
+                    },
+                    "firmwareInfo": {
+                        "active": {
+                            "version": "0.6.35",
+                            "size": 10485760,
+                            "created": 1690000000,
+                            "md5": "secret-image-hash",
+                        }
+                    },
+                }
+            },
+            "errors": [],
+        },
+    }
+
+    redacted = redact_runtime_init_payload(payload)
+
+    host_mac_token = redacted["hosts"][0]["mac"]
+    box_node = redacted["switchTopology"]["info"]["tree"][0]
+    assert box_node["unexpectedNote"] == "**REDACTED**"
+    assert box_node["parent_port"] is None
+    assert box_node["child_port"] == ""
+    switch_node = box_node["children"][0]
+    switch_mac_token = switch_node["mac"]
+    assert switch_node["parent_port"] == "eth3"
+    assert switch_node["child_port"] == "1"
+    host_node = switch_node["children"][0]
+    assert host_node["mac"] == host_mac_token
+    assert host_node["parent_port"] == "2"
+    assert host_node["futureKey"] == "**REDACTED**"
+
+    sw = redacted["switchInfo"]["info"][switch_mac_token]
+    assert sw["mac"] == switch_mac_token
+    assert sw["wgPubKey"] == "**REDACTED**"
+    assert sw["lastConfigHash"] == "**REDACTED**"
+    assert sw["snosMd5"] == "**REDACTED**"
+    assert sw["license"] == "**REDACTED**"
+    assert sw["unknownFutureField"] == "**REDACTED**"
+    assert sw["ts"] == 1700000000
+    assert sw["aclCount"] == 4
+    assert sw["healthy"] == "Healthy"
+
+    mac_entry = sw["mac_addresses"][0]
+    assert mac_entry["mac"] == host_mac_token
+    assert mac_entry["vlanId"] == 10
+    assert mac_entry["portId"] == "2"
+    assert mac_entry["extraMacNote"] == "**REDACTED**"
+
+    lldp_entry = sw["lldps"][0]
+    assert lldp_entry["port"] == "1"
+    assert lldp_entry["chassis_type"] == "mac_address"
+    assert lldp_entry["chassis_id"] == box_node["mac"]
+    assert lldp_entry["remote_id"] == "**REDACTED**"
+    assert lldp_entry["sys_name"] == "**REDACTED**"
+    assert lldp_entry["sys_description"] == "**REDACTED**"
+    assert lldp_entry["capability_enabled"] == {
+        "bridge": True,
+        "wlan_access_point": False,
+        "router": True,
+        "customCap": "**REDACTED**",
+    }
+
+    port_entry = sw["ports"][0]
+    assert port_entry["port"] == "2"
+    assert port_entry["linkUp"] is True
+    assert port_entry["linkSpeed"] == 2500
+    assert port_entry["txBytes"] == 500000
+    assert port_entry["rxBytes"] == 900000
+    assert port_entry["rxDiscardFrames"] == 1
+    assert port_entry["mtu"] == 1500
+    assert port_entry["stp"] == {
+        "portRole": "designated",
+        "portState": "forwarding",
+        "stpNote": "**REDACTED**",
+    }
+    assert port_entry["unknownPortKey"] == "**REDACTED**"
+
+    sys_status = sw["systemStatus"]
+    assert sys_status["serialNumber"] == "**REDACTED**"
+    assert sys_status["macAddress"] == switch_mac_token
+    assert sys_status["temperature"] == 42
+    assert sys_status["cpuUtil"]["idle"] == 91
+    assert sys_status["memUtil"]["total"] == 1024
+
+    assert sw["firmwareInfo"] == {
+        "active": {
+            "version": "0.6.35",
+            "size": 10485760,
+            "created": 1690000000,
+            "md5": "**REDACTED**",
+        }
+    }
+
+    serialized = json.dumps(redacted)
+    for secret in (
+        "fake-wg-public-key-material",
+        "deadbeef1234567890",
+        "0123456789abcdef0123456789abcdef",
+        "secret-license-id",
+        "Sensitive vendor string",
+        "eth3-private-id",
+        "router.example.lan",
+        "Private router description",
+        "SN-SECRET-1234",
+        "secret-image-hash",
+        "Leak free text",
+        "Private label",
+    ):
+        assert secret not in serialized
