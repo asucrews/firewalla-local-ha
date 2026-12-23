@@ -5,7 +5,7 @@ are #18–#21 and are out of scope. The SNMP Network Manager side (wired host �
 MoCA path) is a later, separate plan in that fork; this plan only fixes the contract it reads (see
 "Interface for SNMP Network Manager").
 
-Status: CP2 done (2.11.1 released and captured). U1–U4 answered 2026-12-23: U1 = B, U2 = A, U3 = A, U4 = yes. U5 and U6 answered 2026-12-23: U5 = B (allowlist for switchTopology and switchInfo), U6 = yes (issue #22 created).
+Status: CP2 done (2.11.1 released and captured). U1–U4 answered 2026-12-23: U1 = B, U2 = A, U3 = A, U4 = yes. U5 and U6 answered 2026-12-23: U5 = B (allowlist for switchTopology and switchInfo), U6 = yes (issue #22 created). T3/T4 scope questions settled 2026-12-23 as D16 (en.json labels in T3) and D17 (startup reconcile in T4).
 
 ## Goal and scope
 
@@ -160,7 +160,7 @@ D10. **New topology model.** Add a small parsed model (for example `FirewallaWir
     host MAC. Don't widen `FirewallaWirelessConnection`. Parsing tolerates any malformed node (skip it).
 D11. **Docs and version.** USER_GUIDE: device tracker attributes (`switch_mac`, `switch_name`,
     `switch_port`, `is_wired`), the Switch Status uplink attributes, the wired-tracker option (if U1 =
-    B), and that only Firewalla switches are visible. Version per U2.
+    B), that only Firewalla switches are visible, and the D17 removal limits. Version per U2.
 D12. **Version bumps touch two files.** `test_release_packaging.py::test_pyproject_version_matches_the_manifest`
     requires `pyproject.toml`'s version to equal `manifest.json`'s. T1b (2.11.1) and T5 (2.12.0) bump
     both; in `pyproject.toml` only the version line changes. (Planner call, CP1 question 1.)
@@ -185,6 +185,40 @@ D15. **Wired auto-tracker presence (CP2, planner call).** T4 trackers are create
     trackers exist and which `switch_*` keys they carry. A host the host manager doesn't know is
     `not_home`. Created trackers persist through restarts from the entity registry, like the Wi-Fi
     auto trackers; never create one for a MAC that already has a picked or Wi-Fi tracker.
+D16. **T3 adds attribute labels to `translations/en.json` (T3 scope question 1, planner call).**
+    Verified: `test_vocabulary.py::test_every_published_attribute_has_a_translation_label` fails when
+    an `ATTR_*` value used in `device_tracker.py` / `binary_sensor.py` (and the other entity modules)
+    has no `state_attributes` label anywhere in `en.json`. T3 may edit `en.json`, but only to add
+    `state_attributes` name labels: `entity.device_tracker.presence` gains `switch_mac`, `switch_name`,
+    `switch_port`; `entity.binary_sensor.switch_status` gains `uplink_port`, `upstream_type`,
+    `upstream_mac`, `upstream_name`, `upstream_port`. Names only, no value (`state`) translations.
+    `is_wired` already has a label on `presence`; `switch_name` already has one on `switch_status` and
+    reuses `ATTR_SWITCH_NAME`. All eight keys are the ones D3 / D8 and "Allowed visible changes" name;
+    no other key may be added. Config flow and option strings stay in T4.
+D17. **Startup tracker reconcile knows the wired option (T4 scope question 2, planner call).**
+    Verified: `__init__.py` calls `integration_manager.async_reconcile_device_tracker_entities(...,
+    wifi_client_trackers_enabled=..., known_host_macs=...)` after the first refresh, and with the
+    Wi-Fi option off that method removes every unpicked `device_tracker` entry and its MAC-only
+    device. With Wi-Fi off and wired on, every wired auto tracker (with the user's name and area on
+    it) would be deleted on each start and recreated on the next poll. T4 may edit
+    `managers/integration_manager.py` (that method only: signature, docstring, keep rule) and
+    `__init__.py` (that call only). New keyword arguments, defaulting to today's behavior:
+    `wired_client_trackers_enabled: bool = False` and `wifi_station_macs: frozenset[str] =
+    frozenset()` (formatted MACs from `wireless_manager.get_sta_connections()`). Keep rule for an
+    unpicked tracker:
+    - Wi-Fi on: unchanged (kept when its MAC is in `known_host_macs`).
+    - Wi-Fi off, wired on: kept when its MAC is in `known_host_macs` and not in `wifi_station_macs`,
+      so former Wi-Fi auto trackers still go when only the wired option is on.
+    - Both off: unchanged (every unpicked tracker removed).
+    - The empty-inventory skip applies when either option is on.
+    Reason: keeping on host inventory, not tree presence, matches D15. The tree holds only online
+    hosts, so a tree-based keep set would delete and recreate the tracker of every wired host that is
+    offline at startup. `device_tracker.py` restores registry trackers when either option is on (today
+    only when Wi-Fi is on). Accepted limits, noted in Gotchas and USER_GUIDE (T5): with Wi-Fi on,
+    turning the wired option off leaves existing wired auto trackers until the host leaves the host
+    inventory (the rule Wi-Fi auto trackers already follow); with only wired on, a former Wi-Fi auto
+    tracker whose client is offline at startup survives until it is seen on Wi-Fi again or leaves the
+    inventory. Existing 2.10.1 reconcile tests must pass unchanged.
 
 ### User decisions (answered 2026-12-23)
 
@@ -291,7 +325,8 @@ After 2.12.0:
   `upstream_port`.
 - If U1 = B and the user enables the option: new hidden wired trackers, one MAC-only device each,
   only for wired hosts on a Firewalla switch port (none for hosts on the box's own LAN port).
-  Option off = no new entities.
+  Option off = no new entities. Startup removal per D17 (Wi-Fi-only installs behave as in 2.10.1).
+- Attribute labels in the entity UI for the eight new keys (D16); no other translation change in T3.
 - Diagnostics: `switchInfo` (and `switchTopology` if U5 = B) redacted more tightly; no other change.
 - No existing attribute renamed or removed; no entity ID change.
 
@@ -325,7 +360,10 @@ V2. Tests, synthetic fixtures only (placeholder MACs/names):
       parent is a switch (none for hosts under the box), no duplicates with picked or Wi-Fi trackers;
       state follows `is_device_tracker_home` (a host missing from one tree stays `home`); the removal
       path matches 2.10.1's.
-    - vocabulary test still passes (no `device` in new keys).
+    - D17: reconcile with Wi-Fi off + wired on keeps an unpicked tracker for a known non-Wi-Fi host
+      (and its device), removes one whose MAC is a current Wi-Fi station, skips removal on an empty
+      inventory; both off and Wi-Fi-on cases unchanged; registry trackers restored with only wired on.
+    - vocabulary test still passes (no `device` in new keys; every new key labelled, D16).
 V3. Live capture (after 2.11.1 install): user downloads diagnostics; T2 fills "Payload facts"; AP
     Clients values unchanged vs before install; no new Firewalla Local errors; poll duration not
     noticeably longer.
@@ -350,11 +388,11 @@ T2. Payload facts: from the user's redacted diagnostics (given to the implemente
 — **CP2** after T2. Stop. Coordinator brings U3 (and any shape surprise that changes D3/D4/D8) to the
     user before T3.
 T3. D10 model + D14 port helper + D3/D4 tracker attributes + D8 Switch Status attributes + the
-    `switchInfo` redaction fix per U5 (and the `switchTopology` allowlist if U5 = B), with tests.
-    One commit. Don't start T3 until U5 is answered.
+    `switchInfo` redaction fix per U5 (and the `switchTopology` allowlist if U5 = B), the D16
+    attribute labels in `en.json`, with tests. One commit. Don't start T3 until U5 is answered.
 T4. U1 = B only: wired client trackers option (config flow options step, translations, default off,
-    tracker creation/removal like the Wi-Fi option), creation set and presence per D15, with tests.
-    One commit.
+    tracker creation/removal like the Wi-Fi option), creation set and presence per D15, startup
+    reconcile per D17 (`__init__.py` call + `integration_manager.py` method), with tests. One commit.
 T5. D11 docs, version 2.12.0 in `manifest.json` and `pyproject.toml` (D12). One commit.
 — **CP3** after T5. Stop and report.
 T6 (coordinator): merge, tag 2.12.0, zip, release; user installs (and enables the option if U1 = B);
@@ -385,6 +423,11 @@ T6 (coordinator): merge, tag 2.12.0, zip, release; user installs (and enables th
 - Firewalla port numbers may not match the SNMP interface index or name; that mapping belongs to the
   SNMP NM plan, not here. Publish the box's value as given.
 - Vocabulary rule: published keys say `host`, never `device` (`tests/.../test_vocabulary.py`).
+  The same file requires a `state_attributes` label for every published `ATTR_*` value and no label
+  for a key nothing publishes (D16).
+- The startup reconcile in `__init__.py` deletes unpicked trackers unless an auto option keeps them;
+  the wired option must reach it (D17). Wi-Fi on + wired turned off leaves wired auto trackers until
+  the host leaves the inventory (accepted, D17).
 - Synthetic fixtures only. Never commit diagnostics, real MACs, names, IPs or room names: this repo is
   public. Never read /srv/secure_share/userdata/.
 - Releases: tag equals manifest version; build `firewalla_local.zip` with files at the archive root and
@@ -431,7 +474,7 @@ You are the IMPLEMENTER for Firewalla Local 2.12.0 (wired switch topology, issue
 asucrews/firewalla-local-ha#3). Follow .claude/agents/implementer.md in
 /srv/secure_share/home-assistant and the plan
 /srv/secure_share/home-assistant/firewalla-local-ha/plans/in-process/FIREWALLA_LOCAL_2_12_0_WIRED_TOPOLOGY_3_IN-PROCESS.md
-(read it fully first; decisions D1–D15 and the user's answers to U1–U6 are binding).
+(read it fully first; decisions D1–D17 and the user's answers to U1–U6 are binding).
 
 Repo: /srv/secure_share/home-assistant/firewalla-local-ha. T1/T1b were on
 feat/2-12-0-wired-topology-3 (released as 2.11.1); T3 onward continues on
@@ -443,7 +486,11 @@ Allowed files: custom_components/firewalla_local/{api/client.py, managers/wirele
 device_tracker.py, binary_sensor.py, const.py, models.py, coordinator.py, config_flow.py,
 helpers/init_payload_redaction.py, translations/en.json, manifest.json},
 pyproject.toml (version line only, T1b and T5), docs/USER_GUIDE.md (T5 only),
-tests/components/firewalla_local/*, and this plan file (Payload facts and Review log only). config_flow/translations only for T4 (U1 = B). Anything else: stop and ask.
+tests/components/firewalla_local/*, and this plan file (Payload facts and Review log only).
+config_flow.py only for T4 (U1 = B). translations/en.json: T3 only the D16 state_attributes
+labels; T4 the option strings. T4 only (D17): custom_components/firewalla_local/__init__.py (the
+async_reconcile_device_tracker_entities call) and managers/integration_manager.py (that method
+only). Anything else: stop and ask.
 
 Work the tasks in order (T1, T1b, then stop at CP1; T2 then stop at CP2; T3–T5 then stop at
 CP3). One commit per task, message says what and why, ending with the attribution line the
@@ -462,6 +509,7 @@ report instead of choosing.
 
 ## Review log
 
+- 2026-12-23 T3 scope questions (implementer stopped before T3): planner checked both claims in the code and both hold. D16: T3 may add the eight `state_attributes` labels to `en.json`. D17: T4 may change the startup reconcile call in `__init__.py` and `async_reconcile_device_tracker_entities` in `managers/integration_manager.py`. The implementer's attribute list matches D3 / D8 exactly; nothing to drop. Hand-off Allowed files updated.
 - 2026-12-23 CP2 coordinator additions (checked in the same dump, answering the open Payload facts items):
   - Offline hosts: the tree holds **only online hosts**. All 68 tree devices are in `hosts[]`, the oldest `lastActive` among them is 139 s, and 0 of the 112 hosts inactive for over an hour appear in the tree. So tree presence = online, and a host that goes offline drops out of the tree (and its switch keys go with it, after the D2 retention).
   - Switch `mac` in the tree equals the `networkConfig.apc.assets` key and the `switchInfo.info` key, for both switches. The AP `mac` equals its `apc.assets` key.
