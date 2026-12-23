@@ -546,3 +546,205 @@ def test_redact_scalar_boundary_macs() -> None:
         assert result == expected
         assert mac not in result
         assert dash_mac not in result
+
+
+def test_redact_switch_topology_and_switch_info_preserves_shape() -> None:
+    """Test switchTopology and switchInfo redact identity fields while keeping shape."""
+    payload = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:02:01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Core Switch"},
+                    },
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                }
+            }
+        },
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:01",
+                "ip": "192.0.2.51",
+                "name": "Workstation",
+            },
+            {
+                "mac": "02:00:00:00:AA:02",
+                "ip": "192.0.2.52",
+                "name": "Tablet",
+            },
+        ],
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "name": "Synthetic Router",
+                        "mac": "02:00:00:00:00:01",
+                        "ip": "192.0.2.1",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "name": "Core Switch",
+                                "mac": "02:00:00:00:02:01",
+                                "ip": "192.0.2.20",
+                                "connectionType": "wired",
+                                "child_port": 1,
+                                "parent_port": 2,
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "Workstation",
+                                        "mac": "02:00:00:00:AA:01",
+                                        "ip": "192.0.2.51",
+                                        "connectionType": "wired",
+                                        "parent_port": 3,
+                                    }
+                                ],
+                            },
+                            {
+                                "type": "ap",
+                                "name": "Lab AP",
+                                "mac": "02:00:00:00:01:01",
+                                "ip": "192.0.2.10",
+                                "connectionType": "wired",
+                                "child_port": 1,
+                                "parent_port": 4,
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "Tablet",
+                                        "mac": "02:00:00:00:AA:02",
+                                        "ip": "192.0.2.52",
+                                        "connectionType": "wireless",
+                                        "ssid": "GuestNet",
+                                        "band": "5g",
+                                        "rssi": -52,
+                                        "parent_port": "ath1",
+                                    }
+                                ],
+                            },
+                        ],
+                    }
+                ]
+            }
+        },
+        "switchInfo": {
+            "info": {
+                "02:00:00:00:02:01": {
+                    "name": "Core Switch",
+                    "ip": "192.0.2.20",
+                    "mac": "02:00:00:00:02:01",
+                    "ports": {"1": {"up": True}},
+                },
+                "sw-opaque-1": {
+                    "name": "Desk Switch",
+                    "ip": "192.0.2.21",
+                    "mac": "02:00:00:00:03:01",
+                },
+            }
+        },
+    }
+
+    redacted = redact_runtime_init_payload(payload)
+
+    apc_assets = redacted["networkConfig"]["apc"]["assets"]
+    switch_token, ap_token = list(apc_assets.keys())
+    wired_host_token = redacted["hosts"][0]["mac"]
+    wireless_host_token = redacted["hosts"][1]["mac"]
+
+    box_node = redacted["switchTopology"]["info"]["tree"][0]
+    assert box_node["type"] == "box"
+    assert box_node["name"] == "**REDACTED**"
+    assert box_node["ip"] == "**REDACTED**"
+
+    switch_node, ap_node = box_node["children"]
+    assert switch_node["type"] == "switch"
+    assert switch_node["name"] == "**REDACTED**"
+    assert switch_node["ip"] == "**REDACTED**"
+    assert switch_node["mac"] == switch_token
+    assert switch_node["connectionType"] == "wired"
+    assert switch_node["child_port"] == 1
+    assert switch_node["parent_port"] == 2
+
+    wired_node = switch_node["children"][0]
+    assert wired_node["type"] == "device"
+    assert wired_node["name"] == "**REDACTED**"
+    assert wired_node["ip"] == "**REDACTED**"
+    assert wired_node["mac"] == wired_host_token
+    assert wired_node["connectionType"] == "wired"
+    assert wired_node["parent_port"] == 3
+
+    assert ap_node["type"] == "ap"
+    assert ap_node["mac"] == ap_token
+    wireless_node = ap_node["children"][0]
+    assert wireless_node["type"] == "device"
+    assert wireless_node["name"] == "**REDACTED**"
+    assert wireless_node["ip"] == "**REDACTED**"
+    assert wireless_node["mac"] == wireless_host_token
+    assert wireless_node["connectionType"] == "wireless"
+    assert wireless_node["ssid"] == "**REDACTED**"
+    assert wireless_node["band"] == "5g"
+    assert wireless_node["rssi"] == -52
+    assert wireless_node["parent_port"] == "ath1"
+
+    switch_info = redacted["switchInfo"]["info"]
+    assert switch_token in switch_info
+    assert "sw-opaque-1" in switch_info
+    assert switch_info[switch_token]["name"] == "**REDACTED**"
+    assert switch_info[switch_token]["ip"] == "**REDACTED**"
+    assert switch_info[switch_token]["mac"] == switch_token
+    assert switch_info[switch_token]["ports"] == {"1": {"up": True}}
+    assert switch_info["sw-opaque-1"]["name"] == "**REDACTED**"
+    assert switch_info["sw-opaque-1"]["ip"] == "**REDACTED**"
+
+    topology_and_hosts_serialized = json.dumps(
+        {
+            "hosts": redacted["hosts"],
+            "switchTopology": redacted["switchTopology"],
+            "switchInfo": redacted["switchInfo"],
+        }
+    )
+    for sensitive in (
+        "Synthetic Router",
+        "Core Switch",
+        "Desk Switch",
+        "Lab AP",
+        "Workstation",
+        "Tablet",
+        "GuestNet",
+        "02:00:00:00:00:01",
+        "02:00:00:00:01:01",
+        "02:00:00:00:02:01",
+        "02:00:00:00:03:01",
+        "02:00:00:00:AA:01",
+        "02:00:00:00:AA:02",
+        "192.0.2.1",
+        "192.0.2.10",
+        "192.0.2.20",
+        "192.0.2.21",
+        "192.0.2.51",
+        "192.0.2.52",
+    ):
+        assert sensitive not in topology_and_hosts_serialized
+
+    full_serialized = json.dumps(redacted)
+    for global_sensitive in (
+        "GuestNet",
+        "02:00:00:00:00:01",
+        "02:00:00:00:01:01",
+        "02:00:00:00:02:01",
+        "02:00:00:00:03:01",
+        "02:00:00:00:AA:01",
+        "02:00:00:00:AA:02",
+        "192.0.2.1",
+        "192.0.2.10",
+        "192.0.2.20",
+        "192.0.2.21",
+        "192.0.2.51",
+        "192.0.2.52",
+    ):
+        assert global_sensitive not in full_serialized

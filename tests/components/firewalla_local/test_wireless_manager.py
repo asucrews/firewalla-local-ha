@@ -321,8 +321,8 @@ def test_parse_three_band_and_two_band_aps_with_tx_power_object_and_string() -> 
     assert sta_partial.rx_rate is None
 
 
-def test_switch_topology_wins_over_stainfo_for_ap_client_counts() -> None:
-    """Test switchTopology takes precedence over staInfo when both are present."""
+def test_stainfo_wins_over_switch_topology_for_ap_client_counts() -> None:
+    """Test staInfo takes precedence over switchTopology when both are present (D6)."""
     manager = _make_manager()
     payload: dict[str, object] = {
         "networkConfig": {
@@ -368,7 +368,51 @@ def test_switch_topology_wins_over_stainfo_for_ap_client_counts() -> None:
 
     ap = manager.get_access_point("02:00:00:00:01:01")
     assert ap is not None
-    assert ap.client_count == 3
+    assert ap.client_count == 1
+
+
+def test_tree_only_ap_client_counts_when_no_stainfo() -> None:
+    """Test switchTopology still supplies AP client counts when staInfo is absent."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    }
+                }
+            }
+        },
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "mac": "02:00:00:00:00:01",
+                        "type": "box",
+                        "children": [
+                            {
+                                "mac": "02:00:00:00:01:01",
+                                "type": "ap",
+                                "children": [
+                                    {"mac": "02:00:00:00:AA:01", "type": "device"},
+                                    {"mac": "02:00:00:00:AA:02", "type": "device"},
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+        "hosts": [{"mac": "02:00:00:00:AA:01"}],
+    }
+
+    manager.handle_refresh(payload)
+
+    ap = manager.get_access_point("02:00:00:00:01:01")
+    assert ap is not None
+    assert ap.client_count == 2
 
 
 def test_live_ap_matching_by_mac_when_key_differs_and_never_by_position() -> None:
@@ -1127,3 +1171,88 @@ def test_ap_ports_and_extras_defensive_parsing() -> None:
     assert live2.load_5m == 1.5
     assert live2.load_15m is None
     assert live2.free_storage_percent is None
+
+
+def test_topology_tree_retained_for_two_missing_or_malformed_polls_then_dropped() -> (
+    None
+):
+    """Test D2 keeps the last good topology tree for 2 bad polls, then drops on 3rd."""
+    manager = _make_manager()
+    base_apc: dict[str, object] = {
+        "apc": {
+            "assets": {
+                "02:00:00:00:01:01": {
+                    "model": "fwap-D",
+                    "sysConfig": {"name": "Lab AP"},
+                }
+            }
+        }
+    }
+    valid_payload: dict[str, object] = {
+        "networkConfig": base_apc,
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "mac": "02:00:00:00:00:01",
+                        "type": "box",
+                        "children": [
+                            {
+                                "mac": "02:00:00:00:01:01",
+                                "name": "Lab AP",
+                                "type": "ap",
+                                "children": [
+                                    {
+                                        "mac": "02:00:00:00:AA:01",
+                                        "type": "device",
+                                        "connectionType": "wireless",
+                                        "ssid": "TestNet",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+
+    # Poll 0: valid tree stored.
+    manager.handle_refresh(valid_payload)
+    assert len(manager.get_topology_tree()) == 1
+    assert len(manager.get_wireless_connections()) == 1
+
+    # Poll 1: missing switchTopology -> retained; raw _last_payload stays real poll.
+    missing_payload: dict[str, object] = {"networkConfig": base_apc}
+    manager.handle_refresh(missing_payload)
+    assert "switchTopology" not in manager._last_payload
+    assert len(manager.get_topology_tree()) == 1
+    assert len(manager.get_wireless_connections()) == 1
+
+    # Poll 2: malformed tree -> still retained (2nd consecutive bad poll).
+    manager.handle_refresh(
+        {"networkConfig": base_apc, "switchTopology": {"info": {"tree": "bad"}}}
+    )
+    assert len(manager.get_topology_tree()) == 1
+    assert len(manager.get_wireless_connections()) == 1
+
+    # Poll 3: missing again -> dropped on 3rd consecutive poll.
+    manager.handle_refresh(missing_payload)
+    assert manager.get_topology_tree() == ()
+    assert manager.get_wireless_connections() == ()
+
+    # Recovery poll resets the missing counter; other malformed shapes drop on 3rd.
+    manager.handle_refresh(valid_payload)
+    assert len(manager.get_topology_tree()) == 1
+
+    for malformed in (
+        {"networkConfig": base_apc, "switchTopology": "bad"},
+        {"networkConfig": base_apc, "switchTopology": {"info": []}},
+    ):
+        manager.handle_refresh(malformed)
+        assert len(manager.get_topology_tree()) == 1
+
+    manager.handle_refresh(
+        {"networkConfig": base_apc, "switchTopology": {"info": {"tree": []}}}
+    )
+    assert manager.get_topology_tree() == ()

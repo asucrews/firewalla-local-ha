@@ -1,0 +1,362 @@
+# Firewalla Local 2.12.0: wired switch topology (#3)
+
+Branch `feat/2-12-0-wired-topology-3`, from `main` (2.11.0, c90c9e0). Issue #3 (reopened). Wi-Fi extras
+are #18–#21 and are out of scope. The SNMP Network Manager side (wired host → switch port edges, and the
+MoCA path) is a later, separate plan in that fork; this plan only fixes the contract it reads (see
+"Interface for SNMP Network Manager").
+
+Status: PLANNED. User decisions U1–U4 answered 2026-12-23: U1 = B, U2 = A, U3 = A, U4 = yes.
+
+## Goal and scope
+
+The Firewalla app shows which host sits on which Firewalla switch port. The data comes from the box's
+FWAPC service, `GET /status/wired_station` (`info.tree`), which the box returns inside `init` when the
+request carries `fwapcOps`. This integration sends `fwapcOps` only in the pairing init
+(`async_get_pairing_runtime_init_payload`), and that payload is used once, on the first refresh after
+pairing. The coordinator poll (`async_get_runtime_init_payload`) sends none. So `switchTopology` is
+never in the polled payload or in diagnostics.
+
+In scope:
+1. Poll `/status/wired_station` and `/status/switch` on the runtime init, with redaction in diagnostics.
+2. Capture the real shapes (user downloads diagnostics) and record them below in "Payload facts".
+3. Device trackers for hosts behind a Firewalla switch publish `switch_mac`, `switch_name`,
+   `switch_port` and `is_wired: true`.
+4. The Switch Status entity publishes its own uplink port and the upstream node it hangs off.
+
+Out of scope: Wi-Fi extras (#18–#21); `/switch/metrics/<uid>` (NDJSON stream, can't go through
+`fwapcOps`); new entities from `/status/switch` (capture only, see D9); any SNMP Network Manager change.
+
+### Code facts (fork, 2.11.0)
+
+- `api/client.py`: `_PAIRING_FWAPC_OPS_KEY = "fwapcOps"`; the pairing init builds four ops
+  (`stationControls`, `switchTopology` = `/status/wired_station`, `switchInfo` = `/status/switch`,
+  `fwapcCountry`). `async_get_runtime_init_payload` (~line 628) sends only `get` and the include-inactive
+  flag.
+- `coordinator.py` ~line 258: first refresh uses the cached pairing payload if present, otherwise the
+  runtime init. `last_init_payload` is the raw payload every manager reads.
+- `managers/wireless_manager.py`:
+  - `_build_ap_client_counts()` uses `switchTopology` **first** when present, else `staInfo`. Today it
+    is effectively always `staInfo` (the tree is never polled). Once the tree is polled, the AP Clients
+    sensors would silently change source. See D6.
+  - `get_wireless_connections()` walks the tree, returns `()` unless APs exist, keeps only `ap_name`,
+    and ignores `switch` nodes and `parent_port`.
+- `binary_sensor.py` watched-host sensor (~line 1333) prefers the tree connection over `staInfo` and
+  publishes `topology_connection_type`. Today that branch only runs on the first refresh after pairing.
+- `device_tracker.py` `extra_state_attributes` (~line 320): Wi-Fi `ap_mac` / `bssid` / `access_point` /
+  `ssid` / `band` and `is_wired: False` come from `hosts[].staInfo` via `get_matched_sta_connection`.
+  Wired trackers publish no link attributes. Auto trackers exist only for Wi-Fi clients
+  (`CONF_WIFI_CLIENT_TRACKERS`); wired hosts get a tracker only when the user picks them.
+- `helpers/init_payload_redaction.py`: `mac`, `ssid`, `bssid` are redacted everywhere (MACs become
+  consistent `**REDACTED_MAC_n**` tokens); IPv4 by pattern. `name` and `ip` are redacted only inside
+  host records (`_HOST_SENSITIVE_KEYS`). **Tree node `name` values (host and switch names) would leak
+  into diagnostics today.** See D5.
+- Switch Status (`binary_sensor.py` ~line 650) already publishes `switch_name`, `switch_model`,
+  `firmware_version`, `ip_address`, `ports`.
+
+### Box facts (firewalla/firewalla source)
+
+- `controllers/netbot.js` init: `fwapcOps` run in parallel with the host build, each through
+  `fwapc.apiCall` with a 10 s timeout; a failure is swallowed (`.catch(() => null)`) and the key is
+  simply absent. A result is stored only when `code == 200`, as `json[key] = result.body`, so the key
+  holds the raw body (expected `{info: {tree: [...]}}` for `wired_station`, matching what
+  `wireless_manager` already parses).
+- Init results are cached in an LRU (max 20, maxAge 15 s) keyed by an MD5 of the request data (minus
+  `embeddedOps`) and options. Adding ops changes the key; with a poll interval in minutes the cache
+  never serves our poll, and our poll never serves the app's cached result. No effect either way.
+- `api/routes/meTopology.js` `buildHops`: node fields `type` (`box` / `switch` / `ap` / `device`),
+  `name`, `mac`, `ip`, `connectionType` (`wired` / `wireless`), `child_port` (the node's own uplink
+  port), `parent_port` (the port on the parent node), `ssid` / `band` / `rssi` (wireless), `children`.
+
+### Payload facts
+
+To be filled in T2 from a real redacted diagnostics dump. Record, without names, MACs or IPs:
+- [ ] `switchTopology` present on every poll? Top-level shape (`info.tree` list? one root `box`?).
+- [ ] Node types seen and counts per type; are offline hosts included?
+- [ ] Switch node: does `mac` equal the switch's `apc.assets` MAC (the MAC on the Firewalla Local switch
+      device since 2.9.0)? Its `child_port` value and type (int / string), and its parent's type.
+- [ ] Host node under a switch: `parent_port` value and type; numbering base (1-based like the app?).
+- [ ] Any host node whose `parent_port` equals its switch's own `child_port` (uplink port)?
+- [ ] Where hosts behind a non-Firewalla switch, or directly on the box, appear (parent type, port).
+- [ ] AP node: parent, `child_port`; wired hosts behind an AP?
+- [ ] AP client counts from the tree vs from `staInfo` (equal or not).
+- [ ] `switchInfo` (`/status/switch`) shape: keyed by asset uid? which fields (any per-port live data)?
+- [ ] Poll duration before/after (debug log "Requesting Firewalla local init payload" timing, or the
+      coordinator's update duration) and payload size of the two keys.
+
+## Decisions
+
+D1. **Fetch on every poll, inside the same init.** Add `switchTopology` (`/status/wired_station`) and
+    `switchInfo` (`/status/switch`) as `fwapcOps` to `async_get_runtime_init_payload`. Reason: the ops
+    run in parallel with the host build the box does anyway, so there is no extra round trip; a
+    separate, less frequent init would rebuild the whole host list just for the tree, which costs more.
+    The box's 15 s init cache doesn't interact with minute-scale polling. Share one op-builder helper
+    with the pairing init so the paths and keys are defined once. Don't add `stationControls` or
+    `fwapcCountry` to the poll (not needed).
+D2. **Missing tree = keep last good for a short time.** An op that fails or times out is silently
+    absent. If `switchTopology` is missing or malformed in a poll, keep the last good tree for up to 2
+    consecutive polls, then drop it (attributes disappear). Reason: one slow FWAPC call shouldn't make
+    every wired tracker's attributes flap. Store it in the wireless manager, not in
+    `last_init_payload` (diagnostics shows the real poll).
+D3. **Tracker attributes** (only when the host's direct parent in the tree is a `switch` node and the
+    host's `connectionType` is `wired`):
+    - `switch_mac`: the parent switch node `mac`, formatted with `dr.format_mac` (lowercase, colons).
+    - `switch_name`: the switch name. Prefer the name from `networkConfig.apc.assets` for that switch
+      (the name HA already shows on the switch device), fall back to the tree node `name`.
+    - `switch_port`: the host node's `parent_port`; an int when it is a whole number, else the string
+      as given.
+    - `is_wired: true`.
+    The key `switch_name` matches the existing Switch Status attribute. No key uses the word `device`
+    (vocabulary rule). Wi-Fi attributes are unchanged and still come from `staInfo`; when `staInfo`
+    matches, the Wi-Fi branch wins and the switch keys are not added.
+D4. **No switch attributes when the attachment is unknown or upstream.** A host directly on the box,
+    behind a non-Firewalla switch, behind an AP's wired port, or missing from the tree gets no
+    `switch_*` keys (and no `is_wired` from the tree). A host whose `parent_port` equals its switch's own
+    `child_port` (the uplink port) is upstream of the switch, not attached to it: no `switch_*` keys
+    (subject to U3 and the T2 payload facts).
+D5. **Redaction.** In `redact_runtime_init_payload`, redact `switchTopology` and `switchInfo` subtrees
+    with the host-sensitive rule set (`name`, `ip`, and the other `_HOST_SENSITIVE_KEYS`) on every
+    node, on top of the global keys (`mac` → consistent MAC token, `ssid`, IPv4 pattern). Keep `type`,
+    `connectionType`, `parent_port`, `child_port`, `band`, `rssi` and the tree structure, so a dump
+    still shows the shape. Dict keys that are MACs are already tokenised by `_redact_key`; a uid key
+    that isn't a MAC stays (it is an opaque id).
+D6. **AP client counts keep their current source.** Change `_build_ap_client_counts` to use `staInfo`
+    first and the tree only when there is no `staInfo` data at all. Reason: the Clients sensors were
+    verified against the app on `staInfo`; polling the tree must not change them. Recorded as a
+    payload fact if the two differ.
+D7. **Watched-host binary sensor keeps its tree-first logic.** It was written for the tree; once the
+    tree is polled, wired watched hosts gain `topology_connection_type: wired` and wireless ones read
+    `ssid` / `band` / `rssi` / AP from the tree. Listed as an allowed visible change. `get_wireless_
+    connections()` must keep its `()`-without-APs behavior for this sensor.
+D8. **Switch Status uplink attributes.** For each Firewalla switch found in the tree (matched by MAC to
+    the switch asset): `uplink_port` (the switch node `child_port`), `upstream_type` (parent node `type`:
+    `box` / `switch` / `ap`), `upstream_mac`, `upstream_name`, `upstream_port` (the switch node
+    `parent_port`). Absent when the switch isn't in the tree. Reason: issue scope item 4, and SNMP NM
+    needs the switch's uplink port to tell "attached" from "upstream".
+D9. **`switchInfo` is captured, not published.** Poll and redact it (D1, D5), record its shape, and
+    open a follow-up issue if it carries usable live data. Reason: shape unknown; #3's earlier research
+    found no live switch telemetry elsewhere in the payload.
+D10. **New topology model.** Add a small parsed model (for example `FirewallaWiredAttachment`: host MAC,
+    switch MAC, switch asset id, port) built once per refresh in the wireless manager, with a lookup by
+    host MAC. Don't widen `FirewallaWirelessConnection`. Parsing tolerates any malformed node (skip it).
+D11. **Docs and version.** USER_GUIDE: device tracker attributes (`switch_mac`, `switch_name`,
+    `switch_port`, `is_wired`), the Switch Status uplink attributes, the wired-tracker option (if U1 =
+    B), and that only Firewalla switches are visible. Version per U2.
+D12. **Version bumps touch two files.** `test_release_packaging.py::test_pyproject_version_matches_the_manifest`
+    requires `pyproject.toml`'s version to equal `manifest.json`'s. T1b (2.11.1) and T5 (2.12.0) bump
+    both; in `pyproject.toml` only the version line changes. (Planner call, CP1 question 1.)
+D13. **Release notes live in the GitHub release, not in the repo.** `docs/RELEASE_CHECKLIST.md` puts
+    release notes in the GitHub release body, and USER_GUIDE has no changelog. T1b is version-only:
+    no USER_GUIDE edit (2.11.1 changes no user-facing attribute or entity). The coordinator writes the
+    2.11.1 release body. USER_GUIDE changes come only with T5 (D11). (Planner call, CP1 question 2.)
+
+### User decisions (answered 2026-12-23)
+
+Answers: U1 = B (new "Wired client trackers" option, off by default, enabled on this instance after install). U2 = A (capture release 2.11.1 first). U3 = A (no switch keys for hosts on a switch's uplink port; confirm at CP2). U4 = yes (`is_wired: true`).
+
+
+U1. **Which hosts get trackers with switch attributes?**
+    - A: only trackers that already exist (picked hosts, plus auto Wi-Fi trackers). Few wired hosts are
+      picked, so the map would show few wired edges.
+    - B: new option "Wired client trackers" (default off), like the Wi-Fi option: hidden auto trackers
+      for every wired host found behind a Firewalla switch. Each one gets its own MAC-only device on HA
+      2026.10+ (as the 2.10.1 Wi-Fi trackers do), so expect one new tracker and one new device per wired
+      host on the switches. Presence: `home` while the host is in the tree (fixed after T2 shows
+      whether offline hosts are in the tree; otherwise the host manager's away window).
+    - Recommendation: **B**, turned on for this instance after install. A is a subset of B's code.
+U2. **Release route for the capture build.** The capture needs the new `fwapcOps` installed live.
+    - A: release **2.11.1** after CP1 (fwapcOps + redaction + D6 only; no new attributes), user
+      installs and downloads diagnostics, then 2.12.0 with the attributes.
+    - B: one release 2.12.0 with everything, built on assumed shapes; fix in 2.12.1 if the shape
+      differs.
+    - Recommendation: **A**. It's the same pattern as #3's earlier capture, keeps the attribute work on
+      real data, and avoids branch testing on the host.
+U3. **Hosts seen on a switch's uplink port** (`parent_port == child_port`, for example the MoCA
+    adapter on port 1).
+    - A: no switch attributes (D4 as written). The MoCA adapter's edge comes from the later SNMP NM /
+      goCoax plan.
+    - B: publish them, with an extra `switch_port_is_uplink: true`, and let SNMP NM decide.
+    - Recommendation: **A**, confirmed at CP2 from the payload facts (FWAPC may already leave these
+      out, which would make this moot).
+U4. **`is_wired: true` on trackers from the tree.** Checked: SNMP NM 0.1.12 uses `is_wired` /
+    `connection_type == "wired"` only to skip the Wi-Fi client step (`topology.py` ~line 2389); wired
+    trackers have no `ap_mac`, so they are skipped there anyway. Setting it changes nothing in SNMP NM
+    today.
+    - Recommendation: **set it** (D3). Wording for the user: "wired trackers will say is_wired: true;
+      SNMP NM is unaffected until its wired-edge plan".
+
+## Allowed visible changes
+
+After 2.11.1 (U2 = A):
+- Diagnostics `runtime_init_payload` gains `switchTopology` and `switchInfo` (redacted: no names,
+  MACs, IPs, SSIDs).
+- Watched-host binary sensors may gain `topology_connection_type` (wired hosts: `wired`); wireless
+  watched hosts read `ssid` / `band` / `rssi` / AP name from the tree (D7). Values may differ slightly
+  from before (same AP, same SSID).
+- Nothing else: AP Clients sensors unchanged (D6), no entity added or removed, no unique ID or entity
+  ID change.
+
+After 2.12.0:
+- Trackers for hosts behind a Firewalla switch gain `switch_mac`, `switch_name`, `switch_port`,
+  `is_wired: true`.
+- Switch Status gains `uplink_port`, `upstream_type`, `upstream_mac`, `upstream_name`,
+  `upstream_port`.
+- If U1 = B and the user enables the option: new hidden wired trackers, one MAC-only device each.
+  Option off = no new entities.
+- No existing attribute renamed or removed; no entity ID change.
+
+## Verification
+
+V1. `ruff check`, `ruff format --check`, mypy (`/tmp/claude-1000/fw-venv-314`), pytest on both venvs
+    (`/tmp/claude-1000/fw-venv` HA 2026.2, `/tmp/claude-1000/fw-venv-314` HA 2026.10.4). Baseline
+    from 2.11.0: 835 passed; 995 passed + 1 skipped.
+V2. Tests, synthetic fixtures only (placeholder MACs/names):
+    - client: runtime init sends the two `fwapcOps` with the right keys/paths; pairing init still sends
+      its four; one shared builder.
+    - redaction: a tree with names, MACs, IPs, SSIDs comes out with none of them; MAC tokens are
+      consistent between a node and the matching host record; `parent_port` / `child_port` / `type`
+      survive; `switchInfo` keyed by MAC is tokenised.
+    - D6: with both tree and `staInfo`, AP counts equal the `staInfo` counts; tree-only still works.
+    - D2: tree missing for 1–2 polls keeps attributes; on the 3rd they go; a malformed tree is
+      treated as missing.
+    - D3/D4: host under a switch gets the four keys; port int vs string; host on box / under AP /
+      not in tree / on the uplink port gets none; Wi-Fi host keeps Wi-Fi keys and no switch keys;
+      switch name from assets, falling back to the node.
+    - D8: switch status uplink attributes; switch not in tree → keys absent.
+    - U1 = B: option off → no new trackers; on → hidden trackers for tree wired hosts only, no
+      duplicates with picked or Wi-Fi trackers, the removal path matches 2.10.1's.
+    - vocabulary test still passes (no `device` in new keys).
+V3. Live capture (after 2.11.1 install): user downloads diagnostics; T2 fills "Payload facts"; AP
+    Clients values unchanged vs before install; no new Firewalla Local errors; poll duration not
+    noticeably longer.
+V4. Live (after 2.12.0 install): for at least 3 wired hosts on each Firewalla switch, `switch_port`
+    matches the port the Firewalla app shows; `switch_mac` matches a MAC connection on the Firewalla
+    Local switch device; uplink-port hosts get no switch keys (U3); hosts on the non-Firewalla switch
+    get none; Wi-Fi trackers unchanged; Switch Status `uplink_port` matches the app; entity count
+    change equals the expected wired tracker count (U1 = B) or zero; no repairs; no errors.
+
+## Tasks in order
+
+T1. D1 + D5 + D6 (+ D2's storage of the last good tree, without consumers yet). Shared op builder,
+    runtime `fwapcOps`, redaction of both keys, AP-count source order. Tests per V2 (client, redaction,
+    D6, D2). One commit.
+T1b. If U2 = A: version 2.11.1 in `manifest.json` and `pyproject.toml` (D12), no docs (D13); commit
+    this plan's D12/D13 edit with it. One commit.
+— **CP1** after T1/T1b. Stop and report. Coordinator: review, then (U2 = A) merge, tag 2.11.1, zip,
+  release; user installs and downloads diagnostics.
+T2. Payload facts: from the user's redacted diagnostics (given to the implementer as a file path in the
+    scratchpad, never committed), fill "Payload facts" in this plan with shapes only. One commit
+    (plan only).
+— **CP2** after T2. Stop. Coordinator brings U3 (and any shape surprise that changes D3/D4/D8) to the
+    user before T3.
+T3. D10 model + D3/D4 tracker attributes + D8 Switch Status attributes, with tests. One commit.
+T4. U1 = B only: wired client trackers option (config flow options step, translations, default off,
+    tracker creation/removal like the Wi-Fi option), with tests. One commit.
+T5. D11 docs, version 2.12.0 in `manifest.json` and `pyproject.toml` (D12). One commit.
+— **CP3** after T5. Stop and report.
+T6 (coordinator): merge, tag 2.12.0, zip, release; user installs (and enables the option if U1 = B);
+    V4; update #3; open the D9 follow-up if `switchInfo` has live data.
+
+## Checkpoints
+
+- CP1: commits; V1 both venvs; V2 test names for T1; the exact op list sent by runtime and pairing
+  init; a redacted synthetic sample showing what diagnostics will contain.
+- CP2: the "Payload facts" section filled in; any decision the facts contradict, called out.
+- CP3: commits; V1; V2 test names; the attribute table as built; confirmation no existing attribute
+  or entity ID changed.
+
+## Gotchas
+
+- Don't touch or commit `plans/completed/FIREWALLA_LOCAL_2_11_0_GOLD_PORT_MACS_16_COMPLETED.md`; it has
+  an uncommitted change from another session. Stage files by name, never `git add -A` / `git commit -a`.
+- `_build_ap_client_counts` and the watched-host sensor already prefer the tree. Polling it changes
+  them unless D6 lands in the same commit as D1.
+- The key holds the FWAPC response body; parse `info.tree` defensively (the existing walkers do).
+- `get_wireless_connections()` returns `()` without APs; don't reuse it for wired attachment
+  (a switch-only network has no APs).
+- Only Firewalla switches and APs appear in the tree. Hosts behind a non-Firewalla switch show up
+  under the box (or not at all): no switch keys for them (D4). The FWAPC tree is the box's view; it may
+  lag the app by a poll.
+- The pairing payload is reused only on the first refresh after pairing; both paths must produce the
+  same keys.
+- Firewalla port numbers may not match the SNMP interface index or name; that mapping belongs to the
+  SNMP NM plan, not here. Publish the box's value as given.
+- Vocabulary rule: published keys say `host`, never `device` (`tests/.../test_vocabulary.py`).
+- Synthetic fixtures only. Never commit diagnostics, real MACs, names, IPs or room names: this repo is
+  public. Never read /srv/secure_share/userdata/.
+- Releases: tag equals manifest version; build `firewalla_local.zip` with files at the archive root and
+  attach it by hand (Actions are disabled on the fork). Coordinator only, after reviewer approval and
+  user OK.
+
+## Interface for SNMP Network Manager (contract for the later plan)
+
+Device tracker (`device_tracker.*`, platform `firewalla_local`), state `home` / `not_home`:
+
+| Attribute | Value | Present when |
+|---|---|---|
+| `mac` (HA standard) | host MAC | always |
+| `is_wired` | `true` | host found wired in the tree (also `false` for Wi-Fi, as today) |
+| `switch_mac` | parent Firewalla switch MAC, `aa:bb:cc:dd:ee:ff` | direct parent is a Firewalla switch and port is not its uplink |
+| `switch_name` | switch name as HA shows it | same |
+| `switch_port` | port on that switch as the Firewalla app numbers it; int, or string if not numeric | same |
+| `ap_mac`, `bssid`, `access_point`, `ssid`, `band` | unchanged (Wi-Fi) | Wi-Fi host |
+
+Switch Status (`binary_sensor.*`, Firewalla switch):
+
+| Attribute | Value |
+|---|---|
+| `uplink_port` | the switch's own uplink port |
+| `upstream_type` | `box` / `switch` / `ap` |
+| `upstream_mac`, `upstream_name`, `upstream_port` | parent node and the port on it |
+
+The switch's MAC is a MAC connection on the Firewalla Local switch device (since 2.9.0). SNMP NM sees
+the same physical switch as a separate SNMP device without a MAC, so the later plan needs the
+shared-MAC matching from SNMP NM 0.1.12 (or a name/model match) to find the SNMP node, and a
+Firewalla-port → SNMP-interface mapping. SNMP NM today skips wired trackers only in its Wi-Fi step;
+the later plan adds a wired step that reads `switch_mac` / `switch_port`, and decides precedence over
+FDB-learned placement (the upstream switch learns these MACs on its port toward the Firewalla switch).
+Absent `switch_*` keys mean "unknown attachment", never "not wired".
+
+## Hand-off prompt (implementer)
+
+```
+You are the IMPLEMENTER for Firewalla Local 2.12.0 (wired switch topology, issue
+asucrews/firewalla-local-ha#3). Follow .claude/agents/implementer.md in
+/srv/secure_share/home-assistant and the plan
+/srv/secure_share/home-assistant/firewalla-local-ha/plans/in-process/FIREWALLA_LOCAL_2_12_0_WIRED_TOPOLOGY_3_IN-PROCESS.md
+(read it fully first; decisions D1–D11 and the user's answers to U1–U4 are binding).
+
+Repo: /srv/secure_share/home-assistant/firewalla-local-ha. Create branch
+feat/2-12-0-wired-topology-3 from main (c90c9e0). Do NOT touch, stage or commit
+plans/completed/FIREWALLA_LOCAL_2_11_0_GOLD_PORT_MACS_16_COMPLETED.md (another session's
+uncommitted change). Stage files by name; never git add -A or commit -a.
+
+Allowed files: custom_components/firewalla_local/{api/client.py, managers/wireless_manager.py,
+device_tracker.py, binary_sensor.py, const.py, models.py, coordinator.py, config_flow.py,
+helpers/init_payload_redaction.py, translations/en.json, manifest.json},
+pyproject.toml (version line only, T1b and T5), docs/USER_GUIDE.md (T5 only),
+tests/components/firewalla_local/*, and this plan file (Payload facts and Review log only). config_flow/translations only for T4 (U1 = B). Anything else: stop and ask.
+
+Work the tasks in order (T1, T1b, then stop at CP1; T2 then stop at CP2; T3–T5 then stop at
+CP3). One commit per task, message says what and why, ending with the attribution line the
+coordinator gives you. At each checkpoint stop and report: commits, ruff check + format, mypy
+(/tmp/claude-1000/fw-venv-314), pytest on /tmp/claude-1000/fw-venv and
+/tmp/claude-1000/fw-venv-314 with counts, the V2 test names, and anything you did differently
+from the plan and why.
+
+Rules: synthetic fixtures only (placeholder MACs/names/IPs); never commit diagnostics or any
+real MAC, name, IP or room; this repo is public. Never read /srv/secure_share/userdata/.
+Published keys never say "device" (vocabulary test). No service calls, no HA restarts, no
+pushes, no tags, no releases: merge, tag, zip and release are the coordinator's, only after the
+reviewer approves and the user says OK. If the payload facts contradict a decision, stop and
+report instead of choosing.
+```
+
+## Review log
+
+- 2026-12-23 CP1 (T1 + T1b, 605b90c..752cd51): pre-review (Sonnet) PASS. Codex out of credits, so Opus reviewed with the same brief: **APPROVED**, no blocking findings. Tests: 839 passed (fw-venv), 999 passed / 1 skipped (fw-venv-314). Follow-ups:
+  1. T2: scan `switchTopology` / `switchInfo` in the real dump for surviving free text (`hostname`, `label`, `desc`, `description`, `alias`, `deviceName`, `vendor`, `location` survive the current redaction). If any is present, T3 adds those keys or switches both subtrees to an allowlist (`type`, ports, `connectionType`, `band`, `rssi`, `children`).
+  2. Correction to the D1 reason: the box runs `fwapcOps` before the host build (`await Promise.all(optionalTasks)`), not in parallel with it. The two ops run in parallel with each other, 10 s timeout each, so the worst case is +10 s per poll if FWAPC hangs. V3 measures poll time before and after.
+  3. `staInfo` present but empty → AP counts `{}` with no tree fallback (unchanged behaviour).
+  4. Commit trailers say Gemini (cosmetic).
+  5. `get_topology_tree()` returns the internal dicts; revisit when T3 adds consumers.
+  6. Wireless watched hosts whose tree node lacks `ssid`/`band`/`rssi` may show `null` where `staInfo` used to fill them; check in V3.
