@@ -517,11 +517,13 @@ CONF_WATCHED_USERS: Final = "watched_users"
 CONF_ENABLE_NETWORK_ENTITIES: Final = "enable_network_entities"
 CONF_ENABLE_SSID_ENTITIES: Final = "enable_ssid_entities"
 CONF_WIFI_CLIENT_TRACKERS: Final = "wifi_client_trackers"
+CONF_WIRED_CLIENT_TRACKERS: Final = "wired_client_trackers"
 CONF_LLM_TOOL_MODE: Final = "llm_tool_mode"
 
 DEFAULT_ENABLE_NETWORK_ENTITIES = True
 DEFAULT_ENABLE_SSID_ENTITIES = True
 DEFAULT_WIFI_CLIENT_TRACKERS = True
+DEFAULT_WIRED_CLIENT_TRACKERS = False
 
 APP_API_BASE: Final = "https://firewalla.encipher.io/app/api/v2"
 APP_GROUP_ENDPOINT_CANDIDATES: Final = (

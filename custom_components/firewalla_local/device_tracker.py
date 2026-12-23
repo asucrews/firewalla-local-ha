@@ -43,6 +43,7 @@ from .coordinator import (
     FirewallaConfigEntry,
     FirewallaDataUpdateCoordinator,
     get_enabled_wifi_client_trackers,
+    get_enabled_wired_client_trackers,
 )
 from .helpers.device_registry import (
     async_get_entry_device,
@@ -65,6 +66,8 @@ async def async_setup_entry(
     host_manager = entry.runtime_data.host_manager
     wireless_manager = entry.runtime_data.wireless_manager
     wifi_enabled = get_enabled_wifi_client_trackers(entry.options)
+    wired_enabled = get_enabled_wired_client_trackers(entry.options)
+    auto_enabled = wifi_enabled or wired_enabled
 
     added_formatted_macs: set[str] = set()
     entities: list[FirewallaDeviceTracker] = []
@@ -76,23 +79,37 @@ async def async_setup_entry(
         added_formatted_macs.add(formatted)
         entities.append(FirewallaDeviceTracker(entry, mac))
 
-    def _collect_new_wifi_trackers() -> list[FirewallaDeviceTracker]:
+    def _collect_new_auto_trackers() -> list[FirewallaDeviceTracker]:
         new_entities: list[FirewallaDeviceTracker] = []
-        for sta in wireless_manager.get_matched_wifi_sta_connections():
-            formatted = dr.format_mac(sta.mac)
-            if formatted in added_formatted_macs:
-                continue
-            host = host_manager.get_host(sta.mac)
-            tracker_mac = (
-                host.mac
-                if host is not None
-                else (normalize_mac_address(sta.mac) or sta.mac)
-            )
-            added_formatted_macs.add(formatted)
-            new_entities.append(FirewallaDeviceTracker(entry, tracker_mac))
+        if wifi_enabled:
+            for sta in wireless_manager.get_matched_wifi_sta_connections():
+                formatted = dr.format_mac(sta.mac)
+                if formatted in added_formatted_macs:
+                    continue
+                host = host_manager.get_host(sta.mac)
+                tracker_mac = (
+                    host.mac
+                    if host is not None
+                    else (normalize_mac_address(sta.mac) or sta.mac)
+                )
+                added_formatted_macs.add(formatted)
+                new_entities.append(FirewallaDeviceTracker(entry, tracker_mac))
+        if wired_enabled:
+            for wired in wireless_manager.get_wired_attachments():
+                formatted = dr.format_mac(wired.host_mac)
+                if not formatted or formatted in added_formatted_macs:
+                    continue
+                host = host_manager.get_host(wired.host_mac)
+                tracker_mac = (
+                    host.mac
+                    if host is not None
+                    else (normalize_mac_address(wired.host_mac) or wired.host_mac)
+                )
+                added_formatted_macs.add(formatted)
+                new_entities.append(FirewallaDeviceTracker(entry, tracker_mac))
         return new_entities
 
-    if wifi_enabled:
+    if auto_enabled:
         entity_registry = er.async_get(hass)
         prefix = f"{entry.entry_id}_"
         suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
@@ -113,20 +130,20 @@ async def async_setup_entry(
             added_formatted_macs.add(formatted)
             entities.append(FirewallaDeviceTracker(entry, raw_mac))
 
-        entities.extend(_collect_new_wifi_trackers())
+        entities.extend(_collect_new_auto_trackers())
 
     async_add_entities(entities)
 
-    if wifi_enabled:
+    if auto_enabled:
 
         @callback
-        def _async_add_new_wifi_trackers() -> None:
-            if new_entities := _collect_new_wifi_trackers():
+        def _async_add_new_auto_trackers() -> None:
+            if new_entities := _collect_new_auto_trackers():
                 async_add_entities(new_entities)
 
         entry.async_on_unload(
             entry.runtime_data.coordinator.async_add_listener(
-                _async_add_new_wifi_trackers
+                _async_add_new_auto_trackers
             )
         )
 
@@ -147,6 +164,11 @@ class FirewallaDeviceTracker(
         self._entry = entry
         self._mac = mac
         self._is_picked = self.host_manager.is_picked_device_tracker(mac)
+        self._is_wired_auto = (
+            not self._is_picked
+            and self.wireless_manager.get_matched_sta_connection(mac) is None
+            and self.wireless_manager.get_wired_attachment(mac) is not None
+        )
         self._attr_entity_registry_visible_default = self._is_picked
         self._attr_mac_address = dr.format_mac(mac)
         self._attr_unique_id = (
@@ -246,6 +268,16 @@ class FirewallaDeviceTracker(
             return self._host is not None
         return True
 
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Track whether an unpicked tracker is wired before updating state."""
+        if not self._is_picked:
+            if self.wireless_manager.get_matched_sta_connection(self._mac) is not None:
+                self._is_wired_auto = False
+            elif self.wireless_manager.get_wired_attachment(self._mac) is not None:
+                self._is_wired_auto = True
+        super()._handle_coordinator_update()
+
     @property
     def is_connected(self) -> bool:
         """Return whether the tracked host is currently connected/home."""
@@ -255,7 +287,24 @@ class FirewallaDeviceTracker(
                 host is not None
                 and self.host_manager.is_device_tracker_home(host) is True
             )
-        return self.wireless_manager.get_matched_sta_connection(self._mac) is not None
+        if self.wireless_manager.get_matched_sta_connection(self._mac) is not None:
+            return True
+        if self.wireless_manager.get_wired_attachment(self._mac) is not None:
+            host = self._host
+            return bool(
+                host is not None
+                and self.host_manager.is_device_tracker_home(host) is True
+            )
+        if self._is_wired_auto or (
+            get_enabled_wired_client_trackers(self._entry.options)
+            and not get_enabled_wifi_client_trackers(self._entry.options)
+        ):
+            host = self._host
+            return bool(
+                host is not None
+                and self.host_manager.is_device_tracker_home(host) is True
+            )
+        return False
 
     @property
     def ip_address(self) -> str | None:

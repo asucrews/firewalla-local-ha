@@ -51,6 +51,7 @@ from custom_components.firewalla_local.const import (
     CONF_WATCHED_DEVICES,
     CONF_WATCHED_USERS,
     CONF_WIFI_CLIENT_TRACKERS,
+    CONF_WIRED_CLIENT_TRACKERS,
     DEFAULT_DEVICE_TRACKER_AWAY_WINDOW_MINUTES,
     DEFAULT_ENABLE_NETWORK_ENTITIES,
     DEFAULT_ENABLE_SSID_ENTITIES,
@@ -59,6 +60,7 @@ from custom_components.firewalla_local.const import (
     DEFAULT_UPDATE_INTERVAL_MINUTES,
     DEFAULT_WATCHED_DEVICE_ONLINE_WINDOW_MINUTES,
     DEFAULT_WIFI_CLIENT_TRACKERS,
+    DEFAULT_WIRED_CLIENT_TRACKERS,
     DOMAIN,
     MAX_UPDATE_INTERVAL_MINUTES,
     MIN_DEVICE_TRACKER_AWAY_WINDOW_MINUTES,
@@ -105,6 +107,7 @@ def _expected_options(overrides: dict[str, object] | None = None) -> dict[str, o
         CONF_ENABLE_NETWORK_ENTITIES: DEFAULT_ENABLE_NETWORK_ENTITIES,
         CONF_ENABLE_SSID_ENTITIES: DEFAULT_ENABLE_SSID_ENTITIES,
         CONF_WIFI_CLIENT_TRACKERS: DEFAULT_WIFI_CLIENT_TRACKERS,
+        CONF_WIRED_CLIENT_TRACKERS: DEFAULT_WIRED_CLIENT_TRACKERS,
         CONF_LLM_TOOL_MODE: DEFAULT_LLM_TOOL_MODE,
     }
     if overrides:
@@ -2433,6 +2436,59 @@ async def test_system_settings_returns_to_main_menu_after_save(hass) -> None:
             CONF_WIFI_CLIENT_TRACKERS: False,
         }
     )
+
+
+async def test_options_flow_toggles_wired_client_trackers_default_off(
+    hass: HomeAssistant,
+) -> None:
+    """Test wired_client_trackers defaults to False and can be enabled in settings."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-123",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"next_step_id": "general_options"},
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"next_step_id": "system_settings"},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "system_settings"
+
+    wired_marker = next(
+        marker
+        for marker in result["data_schema"].schema
+        if getattr(marker, "schema", None) == CONF_WIRED_CLIENT_TRACKERS
+    )
+    assert wired_marker.default() is False
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_WATCHED_DEVICE_ONLINE_WINDOW: 5,
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_UPDATE_INTERVAL: 3,
+            CONF_WIRED_CLIENT_TRACKERS: True,
+        },
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "init"
+    assert entry.options == _expected_options({CONF_WIRED_CLIENT_TRACKERS: True})
 
 
 _SETTINGS_FIELDS_WITHOUT_HELP: Final = frozenset(

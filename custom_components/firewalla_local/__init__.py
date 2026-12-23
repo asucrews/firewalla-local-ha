@@ -31,6 +31,7 @@ from .coordinator import (
     get_enabled_network_entities,
     get_enabled_ssid_entities,
     get_enabled_wifi_client_trackers,
+    get_enabled_wired_client_trackers,
     get_llm_tool_mode,
 )
 from .helpers.llm_support import llm_tools_supported
@@ -142,10 +143,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: FirewallaConfigEntry) ->
         {dr.format_mac(host.mac) for host in host_manager.get_hosts()}
         | {sta.mac for sta in wireless_manager.get_sta_connections()}
     )
+    wifi_station_macs = frozenset(
+        formatted
+        for sta in wireless_manager.get_sta_connections()
+        if (formatted := dr.format_mac(sta.mac))
+    )
     await integration_manager.async_reconcile_device_tracker_entities(
         host_manager.configured_device_tracker_macs,
         wifi_client_trackers_enabled=get_enabled_wifi_client_trackers(entry.options),
+        wired_client_trackers_enabled=get_enabled_wired_client_trackers(entry.options),
         known_host_macs=known_host_macs,
+        wifi_station_macs=wifi_station_macs,
     )
     await integration_manager.async_reconcile_speed_test_sensor_entities(
         tuple(wan.uuid for wan in integration_manager.get_available_wans())

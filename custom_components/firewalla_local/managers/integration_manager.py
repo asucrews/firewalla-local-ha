@@ -3308,9 +3308,17 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         selected_macs: tuple[str, ...],
         *,
         wifi_client_trackers_enabled: bool = False,
+        wired_client_trackers_enabled: bool = False,
         known_host_macs: frozenset[str] = frozenset(),
+        wifi_station_macs: frozenset[str] = frozenset(),
     ) -> None:
-        """Reconcile picked and automatic Wi-Fi device tracker registry entries.
+        """Reconcile picked and automatic Wi-Fi/wired device tracker registry entries.
+
+        Unpicked trackers are kept per D17:
+        - Wi-Fi on: keep when MAC is in ``known_host_macs``.
+        - Wi-Fi off, wired on: keep when MAC is in ``known_host_macs`` and not in
+          ``wifi_station_macs`` (so former Wi-Fi auto trackers still prune).
+        - Both off: remove all unpicked trackers.
 
         When an automatic tracker is removed and no entity from this config
         entry remains on its device, this entry is removed from that device
@@ -3330,7 +3338,10 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         prefix = f"{self.entry.entry_id}_"
         suffix = f"_{ENTITY_SUFFIX_DEVICE_TRACKER}"
         removed_device_ids: set[str] = set()
-        empty_inventory_skip = wifi_client_trackers_enabled and not known_host_macs
+        auto_trackers_enabled = (
+            wifi_client_trackers_enabled or wired_client_trackers_enabled
+        )
+        empty_inventory_skip = auto_trackers_enabled and not known_host_macs
         if empty_inventory_skip:
             LOGGER.debug(
                 "Skipping stale automatic device tracker cleanup for entry %s "
@@ -3370,6 +3381,13 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             )
             formatted_mac = dr.format_mac(entry_mac) if entry_mac else ""
             if wifi_client_trackers_enabled and formatted_mac in known_host_macs:
+                continue
+            if (
+                wired_client_trackers_enabled
+                and not wifi_client_trackers_enabled
+                and formatted_mac in known_host_macs
+                and formatted_mac not in wifi_station_macs
+            ):
                 continue
 
             if entity_entry.device_id is not None:
