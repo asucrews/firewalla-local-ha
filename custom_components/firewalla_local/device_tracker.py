@@ -166,6 +166,7 @@ class FirewallaDeviceTracker(
         self._is_picked = self.host_manager.is_picked_device_tracker(mac)
         self._is_wired_auto = (
             not self._is_picked
+            and get_enabled_wired_client_trackers(entry.options)
             and self.wireless_manager.get_matched_sta_connection(mac) is None
             and self.wireless_manager.get_wired_attachment(mac) is not None
         )
@@ -272,7 +273,11 @@ class FirewallaDeviceTracker(
     def _handle_coordinator_update(self) -> None:
         """Track whether an unpicked tracker is wired before updating state."""
         if not self._is_picked:
-            if self.wireless_manager.get_matched_sta_connection(self._mac) is not None:
+            if (
+                not get_enabled_wired_client_trackers(self._entry.options)
+                or self.wireless_manager.get_matched_sta_connection(self._mac)
+                is not None
+            ):
                 self._is_wired_auto = False
             elif self.wireless_manager.get_wired_attachment(self._mac) is not None:
                 self._is_wired_auto = True
@@ -289,15 +294,10 @@ class FirewallaDeviceTracker(
             )
         if self.wireless_manager.get_matched_sta_connection(self._mac) is not None:
             return True
-        if self.wireless_manager.get_wired_attachment(self._mac) is not None:
-            host = self._host
-            return bool(
-                host is not None
-                and self.host_manager.is_device_tracker_home(host) is True
-            )
-        if self._is_wired_auto or (
-            get_enabled_wired_client_trackers(self._entry.options)
-            and not get_enabled_wifi_client_trackers(self._entry.options)
+        if get_enabled_wired_client_trackers(self._entry.options) and (
+            self.wireless_manager.get_wired_attachment(self._mac) is not None
+            or self._is_wired_auto
+            or not get_enabled_wifi_client_trackers(self._entry.options)
         ):
             host = self._host
             return bool(

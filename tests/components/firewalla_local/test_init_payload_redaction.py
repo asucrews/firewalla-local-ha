@@ -1008,6 +1008,7 @@ def test_redact_switch_topology_and_switch_info_allowlist_u5() -> None:
     assert port_entry["unknownPortKey"] == "**REDACTED**"
 
     sys_status = sw["systemStatus"]
+    assert sys_status["deviceName"] == "**REDACTED**"
     assert sys_status["serialNumber"] == "**REDACTED**"
     assert sys_status["macAddress"] == switch_mac_token
     assert sys_status["temperature"] == 42
@@ -1034,6 +1035,7 @@ def test_redact_switch_topology_and_switch_info_allowlist_u5() -> None:
         "router.example.lan",
         "Private router description",
         "SN-SECRET-1234",
+        "Firewalla Switch",
         "secret-image-hash",
         "Leak free text",
         "Private label",

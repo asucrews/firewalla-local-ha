@@ -242,7 +242,6 @@ _SWITCH_INFO_RECORD_SPEC: Final = _AllowlistSpec(
                 {
                     "firmwareversion",
                     "modelname",
-                    "devicename",
                     "uptime",
                     "systemdatetime",
                     "budgetutil",

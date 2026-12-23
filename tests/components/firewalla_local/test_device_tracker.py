@@ -2916,3 +2916,411 @@ async def test_wired_only_startup_reconcile_and_registry_restore_d17(
     )
     assert entity_registry.async_get(wired_tracker.entity_id) is None
     assert entity_registry.async_get(re_wifi_tracker.entity_id) is None
+
+
+async def test_wifi_auto_tracker_on_switch_port_gates_presence_on_wired_option(
+    hass: HomeAssistant,
+) -> None:
+    """Test T6: unpicked Wi-Fi auto tracker presence gates wired fallback on option."""
+    apc_assets = {
+        "02:00:00:00:02:01": {
+            "model": "fwsw-B",
+            "sysConfig": {"name": "Core Switch"},
+        },
+        "02:00:00:00:01:01": {
+            "model": "fwap-D",
+            "sysConfig": {"name": "Lab AP"},
+        },
+    }
+    host_auto = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:01",
+        host_name="Roaming Client",
+        ip_address="192.0.2.21",
+        group_name=None,
+        network_name="LAN",
+        connection_type=None,
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    host_pre_wired = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:02",
+        host_name="Dock Client",
+        ip_address="192.0.2.22",
+        group_name=None,
+        network_name="LAN",
+        connection_type=None,
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    host_picked = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:03",
+        host_name="Picked Client",
+        ip_address="192.0.2.23",
+        group_name=None,
+        network_name="LAN",
+        connection_type=None,
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    host_stale = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:04",
+        host_name="Stale Roaming Client",
+        ip_address="192.0.2.24",
+        group_name=None,
+        network_name="LAN",
+        connection_type=None,
+        # Far older than the 15-minute away window relative to _PATCHED_NOW.
+        last_active=1700000000.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+
+    payload_wifi_then_docked: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {"apc": {"assets": apc_assets}},
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:01",
+                "staInfo": {"assetUID": "02:00:00:00:01:01", "ssid": "StudioWifi"},
+            },
+            {
+                "mac": "02:00:00:00:AA:04",
+                "staInfo": {"assetUID": "02:00:00:00:01:01", "ssid": "StudioWifi"},
+            },
+        ],
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "name": "Router Box",
+                        "mac": "02:00:00:00:00:01",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "name": "Core Switch",
+                                "mac": "02:00:00:00:02:01",
+                                "parent_port": "eth3",
+                                "child_port": "1",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "Dock Client",
+                                        "mac": "02:00:00:00:AA:02",
+                                        "connectionType": "wired",
+                                        "parent_port": "3",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+    payload_both_wired: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {"apc": {"assets": apc_assets}},
+        "hosts": [],
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "name": "Router Box",
+                        "mac": "02:00:00:00:00:01",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "name": "Core Switch",
+                                "mac": "02:00:00:00:02:01",
+                                "parent_port": "eth3",
+                                "child_port": "1",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "Roaming Client",
+                                        "mac": "02:00:00:00:AA:01",
+                                        "connectionType": "wired",
+                                        "parent_port": "2",
+                                    },
+                                    {
+                                        "type": "device",
+                                        "name": "Dock Client",
+                                        "mac": "02:00:00:00:AA:02",
+                                        "connectionType": "wired",
+                                        "parent_port": "3",
+                                    },
+                                    {
+                                        "type": "device",
+                                        "name": "Picked Client",
+                                        "mac": "02:00:00:00:AA:03",
+                                        "connectionType": "wired",
+                                        "parent_port": "4",
+                                    },
+                                    {
+                                        "type": "device",
+                                        "name": "Stale Roaming Client",
+                                        "mac": "02:00:00:00:AA:04",
+                                        "connectionType": "wired",
+                                        "parent_port": "5",
+                                    },
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+    payload_no_tree: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {"apc": {"assets": apc_assets}},
+        "hosts": [],
+    }
+
+    # (a) Wired option OFF + Wi-Fi option ON:
+    # - AA:02 (pre-existing unpicked tracker sitting under a switch port at setup)
+    #   and AA:01 (Wi-Fi auto tracker moved from staInfo to a switch port on poll 2)
+    #   both report not_home while still exposing D3 switch_* attributes.
+    # - After switchTopology is dropped for >2 polls, both stay not_home (_is_wired_auto
+    #   was never set).
+    # - Picked tracker AA:03 stays home.
+    entry_wired_off = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-t6-wired-off",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-t6-wired-off",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:03"],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+            CONF_WIRED_CLIENT_TRACKERS: False,
+        },
+    )
+    entry_wired_off.add_to_hass(hass)
+    entity_registry = er.async_get(hass)
+    entity_registry.async_get_or_create(
+        "device_tracker",
+        DOMAIN,
+        f"{entry_wired_off.entry_id}_02:00:00:00:AA:02_device_tracker",
+        config_entry=entry_wired_off,
+    )
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(
+                side_effect=[
+                    payload_wifi_then_docked,
+                    payload_both_wired,
+                    payload_no_tree,
+                    payload_no_tree,
+                    payload_no_tree,
+                ]
+            ),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(host_auto, host_pre_wired, host_picked),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry_wired_off.entry_id)
+        await hass.async_block_till_done()
+
+        # At setup: AA:01 is on Wi-Fi -> home; AA:02 is wired on switch port -> not_home
+        # with switch_* attributes; AA:03 is picked -> home.
+        assert (
+            _device_tracker_state_for_unique_suffix(
+                hass, f"{entry_wired_off.entry_id}_02:00:00:00:AA:01_device_tracker"
+            ).state
+            == STATE_HOME
+        )
+        aa02_setup = _device_tracker_state_for_unique_suffix(
+            hass, f"{entry_wired_off.entry_id}_02:00:00:00:AA:02_device_tracker"
+        )
+        assert aa02_setup.state == STATE_NOT_HOME
+        assert aa02_setup.attributes[ATTR_DEVICE_TRACKER_SWITCH_MAC] == (
+            "02:00:00:00:02:01"
+        )
+        assert aa02_setup.attributes[ATTR_SWITCH_NAME] == "Core Switch"
+        assert aa02_setup.attributes[ATTR_DEVICE_TRACKER_SWITCH_PORT] == 3
+        assert aa02_setup.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is True
+        assert (
+            _device_tracker_state_for_unique_suffix(
+                hass, f"{entry_wired_off.entry_id}_02:00:00:00:AA:03_device_tracker"
+            ).state
+            == STATE_HOME
+        )
+
+        # Poll 2: AA:01 moves off Wi-Fi onto switch port 2 -> not_home,
+        # while keeping D3 switch_* attributes.
+        await entry_wired_off.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        aa01_wired = _device_tracker_state_for_unique_suffix(
+            hass, f"{entry_wired_off.entry_id}_02:00:00:00:AA:01_device_tracker"
+        )
+        assert aa01_wired.state == STATE_NOT_HOME
+        assert aa01_wired.attributes[ATTR_DEVICE_TRACKER_SWITCH_MAC] == (
+            "02:00:00:00:02:01"
+        )
+        assert aa01_wired.attributes[ATTR_SWITCH_NAME] == "Core Switch"
+        assert aa01_wired.attributes[ATTR_DEVICE_TRACKER_SWITCH_PORT] == 2
+        assert aa01_wired.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is True
+
+        # Polls 3-5: missing tree drops retained tree; AA:01 and AA:02 remain not_home.
+        for _ in range(3):
+            await entry_wired_off.runtime_data.coordinator.async_refresh()
+            await hass.async_block_till_done()
+
+        aa01_after = _device_tracker_state_for_unique_suffix(
+            hass, f"{entry_wired_off.entry_id}_02:00:00:00:AA:01_device_tracker"
+        )
+        aa02_after = _device_tracker_state_for_unique_suffix(
+            hass, f"{entry_wired_off.entry_id}_02:00:00:00:AA:02_device_tracker"
+        )
+        assert aa01_after.state == STATE_NOT_HOME
+        assert aa02_after.state == STATE_NOT_HOME
+        assert ATTR_DEVICE_TRACKER_SWITCH_MAC not in aa01_after.attributes
+        assert (
+            _device_tracker_state_for_unique_suffix(
+                hass, f"{entry_wired_off.entry_id}_02:00:00:00:AA:03_device_tracker"
+            ).state
+            == STATE_HOME
+        )
+
+    await hass.config_entries.async_unload(entry_wired_off.entry_id)
+    await hass.config_entries.async_remove(entry_wired_off.entry_id)
+    await hass.async_block_till_done()
+
+    # (b) Same scenario with wired option ON + Wi-Fi option ON:
+    # Unpicked tracker on switch port reports host_manager presence (home here),
+    # has switch_* attrs, and retains host_manager presence after tree drops.
+    entry_wired_on = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-t6-wired-on",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-t6-wired-on",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:03"],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+            CONF_WIRED_CLIENT_TRACKERS: True,
+        },
+    )
+    entry_wired_on.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(
+                side_effect=[
+                    payload_wifi_then_docked,
+                    payload_both_wired,
+                    payload_no_tree,
+                    payload_no_tree,
+                    payload_no_tree,
+                ]
+            ),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(
+                host_auto, host_pre_wired, host_picked, host_stale
+            ),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry_wired_on.entry_id)
+        await hass.async_block_till_done()
+
+        assert (
+            _device_tracker_state_for_unique_suffix(
+                hass, f"{entry_wired_on.entry_id}_02:00:00:00:AA:01_device_tracker"
+            ).state
+            == STATE_HOME
+        )
+        assert (
+            _device_tracker_state_for_unique_suffix(
+                hass, f"{entry_wired_on.entry_id}_02:00:00:00:AA:02_device_tracker"
+            ).state
+            == STATE_HOME
+        )
+        assert (
+            _device_tracker_state_for_unique_suffix(
+                hass, f"{entry_wired_on.entry_id}_02:00:00:00:AA:04_device_tracker"
+            ).state
+            == STATE_HOME
+        )
+
+        # Poll 2: AA:01 (fresh) and AA:04 (stale) move off Wi-Fi onto switch ports ->
+        # both follow host_manager presence (AA:01 home, AA:04 not_home).
+        await entry_wired_on.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        aa01_wired_on = _device_tracker_state_for_unique_suffix(
+            hass, f"{entry_wired_on.entry_id}_02:00:00:00:AA:01_device_tracker"
+        )
+        assert aa01_wired_on.state == STATE_HOME
+        assert aa01_wired_on.attributes[ATTR_DEVICE_TRACKER_SWITCH_MAC] == (
+            "02:00:00:00:02:01"
+        )
+        assert aa01_wired_on.attributes[ATTR_SWITCH_NAME] == "Core Switch"
+        assert aa01_wired_on.attributes[ATTR_DEVICE_TRACKER_SWITCH_PORT] == 2
+        assert aa01_wired_on.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is True
+
+        aa04_wired_on = _device_tracker_state_for_unique_suffix(
+            hass, f"{entry_wired_on.entry_id}_02:00:00:00:AA:04_device_tracker"
+        )
+        assert aa04_wired_on.state == STATE_NOT_HOME
+        assert aa04_wired_on.attributes[ATTR_DEVICE_TRACKER_SWITCH_PORT] == 5
+        assert aa04_wired_on.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is True
+
+        # Polls 3-5: missing tree drops retained tree; _is_wired_auto keeps host_manager
+        # presence (AA:01/AA:02 home, AA:04 not_home).
+        for _ in range(3):
+            await entry_wired_on.runtime_data.coordinator.async_refresh()
+            await hass.async_block_till_done()
+
+        aa01_on_after = _device_tracker_state_for_unique_suffix(
+            hass, f"{entry_wired_on.entry_id}_02:00:00:00:AA:01_device_tracker"
+        )
+        aa02_on_after = _device_tracker_state_for_unique_suffix(
+            hass, f"{entry_wired_on.entry_id}_02:00:00:00:AA:02_device_tracker"
+        )
+        aa04_on_after = _device_tracker_state_for_unique_suffix(
+            hass, f"{entry_wired_on.entry_id}_02:00:00:00:AA:04_device_tracker"
+        )
+        assert aa01_on_after.state == STATE_HOME
+        assert aa02_on_after.state == STATE_HOME
+        assert aa04_on_after.state == STATE_NOT_HOME
+        assert ATTR_DEVICE_TRACKER_SWITCH_MAC not in aa01_on_after.attributes
