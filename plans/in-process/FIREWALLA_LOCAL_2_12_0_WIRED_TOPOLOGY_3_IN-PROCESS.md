@@ -141,6 +141,13 @@ D10. **New topology model.** Add a small parsed model (for example `FirewallaWir
 D11. **Docs and version.** USER_GUIDE: device tracker attributes (`switch_mac`, `switch_name`,
     `switch_port`, `is_wired`), the Switch Status uplink attributes, the wired-tracker option (if U1 =
     B), and that only Firewalla switches are visible. Version per U2.
+D12. **Version bumps touch two files.** `test_release_packaging.py::test_pyproject_version_matches_the_manifest`
+    requires `pyproject.toml`'s version to equal `manifest.json`'s. T1b (2.11.1) and T5 (2.12.0) bump
+    both; in `pyproject.toml` only the version line changes. (Planner call, CP1 question 1.)
+D13. **Release notes live in the GitHub release, not in the repo.** `docs/RELEASE_CHECKLIST.md` puts
+    release notes in the GitHub release body, and USER_GUIDE has no changelog. T1b is version-only:
+    no USER_GUIDE edit (2.11.1 changes no user-facing attribute or entity). The coordinator writes the
+    2.11.1 release body. USER_GUIDE changes come only with T5 (D11). (Planner call, CP1 question 2.)
 
 ### User decisions (answered 2026-12-23)
 
@@ -232,8 +239,8 @@ V4. Live (after 2.12.0 install): for at least 3 wired hosts on each Firewalla sw
 T1. D1 + D5 + D6 (+ D2's storage of the last good tree, without consumers yet). Shared op builder,
     runtime `fwapcOps`, redaction of both keys, AP-count source order. Tests per V2 (client, redaction,
     D6, D2). One commit.
-T1b. If U2 = A: version 2.11.1, release notes line in USER_GUIDE / changelog section the repo uses.
-    One commit.
+T1b. If U2 = A: version 2.11.1 in `manifest.json` and `pyproject.toml` (D12), no docs (D13); commit
+    this plan's D12/D13 edit with it. One commit.
 — **CP1** after T1/T1b. Stop and report. Coordinator: review, then (U2 = A) merge, tag 2.11.1, zip,
   release; user installs and downloads diagnostics.
 T2. Payload facts: from the user's redacted diagnostics (given to the implementer as a file path in the
@@ -244,7 +251,7 @@ T2. Payload facts: from the user's redacted diagnostics (given to the implemente
 T3. D10 model + D3/D4 tracker attributes + D8 Switch Status attributes, with tests. One commit.
 T4. U1 = B only: wired client trackers option (config flow options step, translations, default off,
     tracker creation/removal like the Wi-Fi option), with tests. One commit.
-T5. D11 docs, version 2.12.0. One commit.
+T5. D11 docs, version 2.12.0 in `manifest.json` and `pyproject.toml` (D12). One commit.
 — **CP3** after T5. Stop and report.
 T6 (coordinator): merge, tag 2.12.0, zip, release; user installs (and enables the option if U1 = B);
     V4; update #3; open the D9 follow-up if `switchInfo` has live data.
@@ -326,8 +333,8 @@ uncommitted change). Stage files by name; never git add -A or commit -a.
 Allowed files: custom_components/firewalla_local/{api/client.py, managers/wireless_manager.py,
 device_tracker.py, binary_sensor.py, const.py, models.py, coordinator.py, config_flow.py,
 helpers/init_payload_redaction.py, translations/en.json, manifest.json},
-docs/USER_GUIDE.md, tests/components/firewalla_local/*, and this plan file (Payload facts and
-Review log only). config_flow/translations only for T4 (U1 = B). Anything else: stop and ask.
+pyproject.toml (version line only, T1b and T5), docs/USER_GUIDE.md (T5 only),
+tests/components/firewalla_local/*, and this plan file (Payload facts and Review log only). config_flow/translations only for T4 (U1 = B). Anything else: stop and ask.
 
 Work the tasks in order (T1, T1b, then stop at CP1; T2 then stop at CP2; T3–T5 then stop at
 CP3). One commit per task, message says what and why, ending with the attribution line the
