@@ -5,7 +5,7 @@ are #18–#21 and are out of scope. The SNMP Network Manager side (wired host �
 MoCA path) is a later, separate plan in that fork; this plan only fixes the contract it reads (see
 "Interface for SNMP Network Manager").
 
-Status: CP2 done (2.11.1 released and captured). U1–U4 answered 2026-12-23: U1 = B, U2 = A, U3 = A, U4 = yes. U5 and U6 PENDING USER.
+Status: CP2 done (2.11.1 released and captured). U1–U4 answered 2026-12-23: U1 = B, U2 = A, U3 = A, U4 = yes. U5 and U6 answered 2026-12-23: U5 = B (allowlist for switchTopology and switchInfo), U6 = yes (issue #22 created).
 
 ## Goal and scope
 
@@ -223,6 +223,7 @@ U4. **`is_wired: true` on trackers from the tree.** Checked: SNMP NM 0.1.12 uses
 ### PENDING USER (CP2)
 
 U5. **How to close the `switchInfo` redaction gaps (T3)?** The 2.11.1 diagnostics keep `wgPubKey`,
+    **User answer (2026-12-23): B** — allowlist for both `switchTopology` and `switchInfo`; unknown keys keep their name, value redacted.
     `lldps[].sys_name` / `remote_id` / `sys_description`, `lastConfigHash` and `snosMd5`.
     - A: blocklist. Add `wgpubkey` to `_SENSITIVE_KEYS` and a `_SWITCH_INFO_SENSITIVE_KEYS` set
       (`sys_name`, `remote_id`, `sys_description`, `lastconfighash`, `snosmd5`) applied inside
@@ -240,6 +241,7 @@ U5. **How to close the `switchInfo` redaction gaps (T3)?** The 2.11.1 diagnostic
       is fully known and small, and `switchInfo` is large, vendor-owned and grows with firmware.
       Keeping the key names means the D9 follow-up can still see new fields.
 U6. **Create the D9 follow-up issue** (text below) in the fork now? Recommendation: **yes**, right
+    **User answer (2026-12-23): yes** — created as #22, linked from #3.
     after this plan commit, linked from #3; it's public-safe as drafted. Work on it starts only
     after 2.12.0 is verified.
 
