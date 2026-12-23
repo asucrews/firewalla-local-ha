@@ -1936,7 +1936,8 @@ def test_device_registry_helpers_feature_detection_both_models(
     )
     assert find_other_device_with_connection(multi_reg, connection, "dev-2") is None
 
-    # async_remove_entry_device: single-entry vs multi-entry DeviceEntry shape.
+    # async_remove_entry_device & entry-scoped find_other_device_with_connection:
+    # single-entry vs multi-entry DeviceEntry shape.
     monkeypatch.setattr(
         dr_helpers.dr,
         "DeviceEntry",
@@ -1944,6 +1945,33 @@ def test_device_registry_helpers_feature_detection_both_models(
     )
     async_remove_entry_device(single_reg, "dev-1", "entry-1")
     single_reg.async_remove_device.assert_called_once_with("dev-1")
+
+    # Single-entry with config_entry_id ignores other entries' devices.
+    single_reg.async_get_device_by_connection.reset_mock()
+    single_reg.async_get_device_by_connection.return_value = None
+    assert (
+        find_other_device_with_connection(
+            single_reg, connection, "dev-1", config_entry_id="entry-1"
+        )
+        is None
+    )
+    single_reg.async_get_device_by_connection.assert_called_once_with(
+        connection, "entry-1"
+    )
+    same_entry_other = SimpleNamespace(id="dev-3", config_entry_id="entry-1")
+    single_reg.async_get_device_by_connection.return_value = same_entry_other
+    assert (
+        find_other_device_with_connection(
+            single_reg, connection, "dev-1", config_entry_id="entry-1"
+        )
+        is same_entry_other
+    )
+    assert (
+        find_other_device_with_connection(
+            single_reg, connection, "dev-3", config_entry_id="entry-1"
+        )
+        is None
+    )
 
     monkeypatch.setattr(
         dr_helpers.dr,
@@ -1953,6 +1981,13 @@ def test_device_registry_helpers_feature_detection_both_models(
     async_remove_entry_device(multi_reg, "dev-2", "entry-1")
     multi_reg.async_update_device.assert_called_once_with(
         "dev-2", remove_config_entry_id="entry-1"
+    )
+    # Multi-entry with config_entry_id still checks across all entries.
+    assert (
+        find_other_device_with_connection(
+            multi_reg, connection, "dev-1", config_entry_id="entry-1"
+        )
+        is multi_dev
     )
 
 
