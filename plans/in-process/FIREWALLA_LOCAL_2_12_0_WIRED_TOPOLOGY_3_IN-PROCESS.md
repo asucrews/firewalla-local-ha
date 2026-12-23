@@ -69,19 +69,28 @@ Out of scope: Wi-Fi extras (#18–#21); `/switch/metrics/<uid>` (NDJSON stream, 
 
 ### Payload facts
 
-To be filled in T2 from a real redacted diagnostics dump. Record, without names, MACs or IPs:
-- [ ] `switchTopology` present on every poll? Top-level shape (`info.tree` list? one root `box`?).
-- [ ] Node types seen and counts per type; are offline hosts included?
-- [ ] Switch node: does `mac` equal the switch's `apc.assets` MAC (the MAC on the Firewalla Local switch
-      device since 2.9.0)? Its `child_port` value and type (int / string), and its parent's type.
-- [ ] Host node under a switch: `parent_port` value and type; numbering base (1-based like the app?).
-- [ ] Any host node whose `parent_port` equals its switch's own `child_port` (uplink port)?
-- [ ] Where hosts behind a non-Firewalla switch, or directly on the box, appear (parent type, port).
-- [ ] AP node: parent, `child_port`; wired hosts behind an AP?
-- [ ] AP client counts from the tree vs from `staInfo` (equal or not).
-- [ ] `switchInfo` (`/status/switch`) shape: keyed by asset uid? which fields (any per-port live data)?
-- [ ] Poll duration before/after (debug log "Requesting Firewalla local init payload" timing, or the
-      coordinator's update duration) and payload size of the two keys.
+Captured 2026-12-23 from a live 2.11.1 redacted diagnostics dump (one install with 1 box, 1 AP, 2 Firewalla switches; no names, MACs, IPs, or equipment types):
+
+- [x] `switchTopology` (`/status/wired_station`): top-level shape is `{"info": {"tree": [ <root> ]}, "errors": []}` with exactly 1 root (`box`) and `errors: []` on a healthy poll. (Single capture; multi-poll presence not tested here.)
+- [x] Node keys, types, depth, and counts:
+  - Keys on every node: `type, name, mac, ip, connectionType, parent_port, child_port, children`. Wireless `device` nodes add `ssid, band, rssi`. No other free-text keys exist in the tree.
+  - Depth 0: `box` (1). Depth 1: `ap` (1), `switch` (2), `device` (7). Depth 2: `device` (61: 3 and 2 wired devices on the two switches, 56 wireless devices on the AP). No deeper nesting (switches are not nested in this install).
+  - [ ] Offline hosts included or excluded: not stated in the capture summary.
+- [x] Switch node: `connectionType` is `"wired"`, parent is `box`, `parent_port` is `"eth3"` (string, box LAN interface), `child_port` is `"1"` (string, the switch's own uplink port). (`switch` node `mac` vs `networkConfig.apc.assets` MAC was not explicitly compared in the capture summary; `switchInfo` has 2 entries keyed by switch MAC.)
+- [x] Host node under a switch: `connectionType` is `"wired"`, `parent_port` is `"2"` / `"3"` / `"4"` (1-based string port numbers matching the app), `child_port` is `""`.
+- [x] Hosts on a switch's own uplink port (`parent_port == switch.child_port`): 0 children on both switches — the box already excludes them.
+- [x] Hosts directly on the box or behind a non-Firewalla switch: 7 `device` nodes directly under `box` (`type: "box"`), `parent_port: "eth3"` (string), `connectionType: "wired"`.
+- [x] AP node: parent is `box`, `parent_port` is `"eth2"` (string), `child_port` is `"eth1.48"` (string, uplink interface + VLAN), `connectionType` is `"wired"`. Children are 56 `device` nodes with `connectionType: "wireless"` and `parent_port` as radio interface strings (`"ath01"`, `"ath11"`, `"ath12"`, `"ath22"`). No wired hosts behind the AP in this capture.
+- [ ] AP client counts (tree vs `staInfo`): 56 wireless children under the AP in the tree; `staInfo` comparison was not recorded in the capture summary.
+- [x] `switchInfo` (`/status/switch`): top-level shape is `{"info": { <switch MAC>: {...}, ... }, "errors": []}`, keyed by switch MAC (not asset UID; 2 entries). Per switch:
+  - Top-level keys: `ts, mac, mac_addresses, lldps, wgPubKey, sysUptime, procUptime, version, model, fwswitchLastUpdated, epoch, lastConfigHash, lastConfigTs, lastConfigApplyTs, activeBranch, ports, systemStatus, buildTime, aclCount, maxAclCount, aclNecessaryCount, aclAccountingCount, dhcpsnp, license, firmwareInfo, systemLED, faultLED, snosMd5, snosBspVersion, healthy`.
+  - `mac_addresses`: switch MAC table entries `{mac, vlanId (int), portId (string "1".."10")}` (port `"1"` holds 71–76 upstream MACs; ports `"2"`–`"4"` hold 1 each).
+  - `lldps`: list of `{port (string), chassis_type, chassis_id (MAC), remote_id, remote_type, sys_name, sys_description, capability_enabled {bridge, wlan_access_point, router}}`. On a shared uplink segment, port `"1"` lists several neighbours.
+  - `ports`: 10 entries `{port (string), linkUp, linkSpeed (Mb/s int), poeStatus, stp {portRole, portState}, txBytes, rxBytes, tx/rx Discard/Error/Unicast/Multicast/Broadcast Frames, statsSinceTs, mtu}`, plus SFP fields on some (`connectorType, nominalBitRate, vendorOui`).
+  - `systemStatus`: `firmwareVersion, modelName, deviceName (generic model string), serialNumber (redacted), macAddress, uptime, systemDateTime, budgetUtil, powerDraw, hardwareVersion, fanStatus, temperature, protocolVersion, cpuUtil {usr,nice,sys,iowait,irq,soft,steal,guest,idle}, memUtil {total,used,free,shared,buffers}`.
+  - `firmwareInfo`: partition versions, image sizes, and created times.
+  - Redaction gaps in 2.11.1 `switchInfo`: `mac` / `chassis_id` / `macAddress`, `serialNumber`, `license`, and tree `name`/`ip` are redacted properly, but `wgPubKey`, `lldps[].sys_name`, `lldps[].remote_id`, `lldps[].sys_description`, `lastConfigHash`, and `snosMd5` survive redaction.
+- [ ] Poll duration before/after and payload byte sizes: not recorded in the capture summary.
 
 ## Decisions
 
@@ -360,3 +369,44 @@ report instead of choosing.
   4. Commit trailers say Gemini (cosmetic).
   5. `get_topology_tree()` returns the internal dicts; revisit when T3 adds consumers.
   6. Wireless watched hosts whose tree node lacks `ssid`/`band`/`rssi` may show `null` where `staInfo` used to fill them; check in V3.
+
+### CP2 findings
+
+Checked D1–D13, U1–U4, and T3–T5 against the 2.11.1 payload facts:
+
+1. **Port values are strings (`switch_port` and D8 uplink ports):**
+   - All `parent_port` and `child_port` values in `switchTopology` are strings: `"2"`/`"3"`/`"4"` under switches, `"1"` for switch `child_port`, `"eth3"` under `box`, `"eth2"` / `"eth1.48"` on `ap`, `"ath01"`..`"ath22"` under `ap`, and `""` (empty string) on `box.child_port` and `device.child_port` (`box.parent_port` is `null`).
+   - **D3 (`switch_port`)**: Confirmed as designed — parse ASCII whole-number strings (`"2"`) to `int` (`2`, matching `Switch Status` `ports`), else keep the string as given.
+   - **D8 (`uplink_port`, `upstream_port`) — proposal:** D8 does not specify int-vs-string conversion. Apply the same whole-number-to-int rule (`uplink_port: 1`, `upstream_port: "eth3"`, or `int` if upstream is another switch) and treat empty strings (`""`) as `None`/absent. Also match switch nodes to `apc.assets` via normalized MAC (`_resolve_ap_asset_id`) because the capture did not explicitly verify `switch.mac == apc.assets` key.
+
+2. **U3 (uplink-port hosts) — confirmed:**
+   - The box already excludes hosts on a switch's uplink port (`0` children with `parent_port == switch.child_port` on both switches). Keep the defensive `parent_port == switch.child_port` guard in D4 anyway.
+
+3. **Hosts directly under the box (`parent_port: "eth3"`, wired) — confirmed + T4 clarification:**
+   - 7 wired `device` nodes sit directly under `box` (`parent_port: "eth3"`). Per D3/D4, their direct parent is `box`, not `switch`, so they receive **no** `switch_*` keys and **no** `is_wired` from the tree.
+   - **T4 (U1 = B) clarification:** Ensure auto wired trackers are created **only** for wired `device` nodes whose direct parent is a `switch` (and `parent_port != switch.child_port`), not for `device` nodes directly under `box`. Also note that offline-host inclusion in `switchTopology` was not recorded in the capture summary; decide for T4 whether wired auto-tracker `is_connected` uses `host_manager.is_device_tracker_home(host)` (when `host` is known) or pure tree presence.
+
+4. **D5 redaction gaps (`switchInfo`) — proposal for T3:**
+   - `switchTopology` has no surviving free-text keys (confirmed).
+   - `switchInfo` leaks `wgPubKey`, `lldps[].sys_name`, `lldps[].remote_id`, `lldps[].sys_description`, `lastConfigHash`, and `snosMd5` under the current `_is_host=True` pass.
+   - **Proposal for T3** (choose one before T3):
+     - **Option A (blocklist additions):** Add `"wgpubkey"` to `_SENSITIVE_KEYS` and redact `sys_name`, `remote_id`, `sys_description`, `lastconfighash`, `snosmd5` inside `switchInfo` (via a dedicated `_SWITCH_INFO_SENSITIVE_KEYS` set alongside `_HOST_SENSITIVE_KEYS`). Preserves all existing counters/fields for diagnostics.
+     - **Option B (allowlist on `switchInfo` / `switchTopology`):** Allowlist only known safe structural/numeric/enum keys (keeping MACs/IPs/strings outside the allowlist redacted). Harder for future firmware keys to leak, at the cost of redacting any new unparsed fields until allowlisted.
+     - Recommended: Option B allowlist on `switchTopology` (exact known schema) + Option A (or tight allowlist) on `switchInfo` depending on whether full raw `switchInfo` fields are wanted while designing the follow-up.
+
+5. **`switchInfo` richness, D8 source choice, and D9 follow-up issue proposal:**
+   - `switchInfo` is much richer than assumed (`ports` with link/speed/PoE/STP/counters, `mac_addresses` FDB table with `portId`, `lldps` neighbours, `systemStatus` CPU/mem/temp/power/uptime, `firmwareInfo`).
+   - **D8 source (`switchTopology` vs `switchInfo`):** Keep `switchTopology` as the source for Switch Status's `uplink_port`, `upstream_type`, `upstream_mac`, `upstream_name`, `upstream_port` in T3. On a shared uplink segment, `switchInfo.lldps` on port 1 lists **multiple** neighbours and does not identify the box or its `"eth3"` interface, whereas `switchTopology` gives the single logical parent (`box` / `switch` / `ap`) and its port. (`switchInfo.ports` link/speed/PoE belongs in the follow-up.)
+   - **Proposed D9 follow-up issue text (do not create yet):**
+     - *Title:* `Expose live switch telemetry from /status/switch (switchInfo)`
+     - *Body:*
+       > `2.11.1`/`2.12.0` already poll `/status/switch` (`switchInfo`) on runtime init with redaction. Capture shows it carries rich per-switch and per-port telemetry that is currently unused:
+       > - `systemStatus`: CPU and memory utilization, temperature, power draw / PoE budget utilization, fan status, uptime.
+       > - `ports[]`: per-port `linkUp`, `linkSpeed` (Mb/s), `poeStatus`, STP `portRole`/`portState`, byte/frame/error/discard counters, and SFP metadata (`connectorType`, `nominalBitRate`, `vendorOui`).
+       > - `lldps[]` and `mac_addresses[]`: neighbour discovery and switch FDB entries (`portId`, `vlanId`, `mac`).
+       > - `systemLED`, `faultLED`, `healthy`, `aclCount`/`maxAclCount`.
+       >
+       > Scope for a post-2.12.0 release: design sensors/attributes for switch health, PoE/power, and per-port link/speed/STP status (and decide whether Switch Status `uplink_speed` or per-port entities fit best).
+
+6. **Unverified items from capture summary:**
+   - Offline host presence in `switchTopology`, AP client count equality (`staInfo` vs tree), `switch.mac` vs `apc.assets` equality, and poll duration / byte size delta were not recorded in the capture summary (check `V3`/`V4` logs or live entities when testing).
