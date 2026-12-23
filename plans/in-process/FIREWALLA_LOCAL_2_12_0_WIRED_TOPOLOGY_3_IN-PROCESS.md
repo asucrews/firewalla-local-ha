@@ -353,4 +353,10 @@ report instead of choosing.
 
 ## Review log
 
-(empty)
+- 2026-12-23 CP1 (T1 + T1b, 605b90c..752cd51): pre-review (Sonnet) PASS. Codex out of credits, so Opus reviewed with the same brief: **APPROVED**, no blocking findings. Tests: 839 passed (fw-venv), 999 passed / 1 skipped (fw-venv-314). Follow-ups:
+  1. T2: scan `switchTopology` / `switchInfo` in the real dump for surviving free text (`hostname`, `label`, `desc`, `description`, `alias`, `deviceName`, `vendor`, `location` survive the current redaction). If any is present, T3 adds those keys or switches both subtrees to an allowlist (`type`, ports, `connectionType`, `band`, `rssi`, `children`).
+  2. Correction to the D1 reason: the box runs `fwapcOps` before the host build (`await Promise.all(optionalTasks)`), not in parallel with it. The two ops run in parallel with each other, 10 s timeout each, so the worst case is +10 s per poll if FWAPC hangs. V3 measures poll time before and after.
+  3. `staInfo` present but empty → AP counts `{}` with no tree fallback (unchanged behaviour).
+  4. Commit trailers say Gemini (cosmetic).
+  5. `get_topology_tree()` returns the internal dicts; revisit when T3 adds consumers.
+  6. Wireless watched hosts whose tree node lacks `ssid`/`band`/`rssi` may show `null` where `staInfo` used to fill them; check in V3.
