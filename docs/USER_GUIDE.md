@@ -580,6 +580,13 @@ payload rather than a summary.
 The main Firewalla router device is the anchor device for appliance monitoring
 and management surfaces.
 
+On **Home Assistant Core 2026.10 or newer**, the main Firewalla device carries
+the MAC addresses of its physical Ethernet ports (`nicStates`) in the Home
+Assistant device registry so network-map integrations can link access points to
+it (with collisions checked only within this config entry, leaving other
+integrations' devices untouched). On earlier Home Assistant versions, the main
+device does not add port MAC connections.
+
 It currently exposes:
 
 - a system-status binary sensor
@@ -926,7 +933,8 @@ Assistant device per access point, linked to the main Firewalla box device as
 its parent.
 
 Each AP device also registers its hardware MAC connection in the Home Assistant
-device registry (skipped if another device already owns that MAC) and exposes:
+device registry (skipped on same-entry clashes on Home Assistant 2026.10+, or if
+any device already owns that MAC on earlier versions) and exposes:
 
 - **AP Status** binary sensor — reflects whether the access point is currently
   present in the runtime payload
