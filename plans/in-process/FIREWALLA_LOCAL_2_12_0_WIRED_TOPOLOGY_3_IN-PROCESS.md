@@ -362,6 +362,12 @@ report instead of choosing.
 
 ## Review log
 
+- 2026-12-23 CP2 coordinator additions (checked in the same dump, answering the open Payload facts items):
+  - Offline hosts: the tree holds **only online hosts**. All 68 tree devices are in `hosts[]`, the oldest `lastActive` among them is 139 s, and 0 of the 112 hosts inactive for over an hour appear in the tree. So tree presence = online, and a host that goes offline drops out of the tree (and its switch keys go with it, after the D2 retention).
+  - Switch `mac` in the tree equals the `networkConfig.apc.assets` key and the `switchInfo.info` key, for both switches. The AP `mac` equals its `apc.assets` key.
+  - AP client counts: `staInfo` gives 56 clients for the one AP, and the tree gives 56 AP children. They match.
+  - Still open for V3/V4: poll duration before/after, and payload size.
+
 - 2026-12-23 CP1 (T1 + T1b, 605b90c..752cd51): pre-review (Sonnet) PASS. Codex out of credits, so Opus reviewed with the same brief: **APPROVED**, no blocking findings. Tests: 839 passed (fw-venv), 999 passed / 1 skipped (fw-venv-314). Follow-ups:
   1. T2: scan `switchTopology` / `switchInfo` in the real dump for surviving free text (`hostname`, `label`, `desc`, `description`, `alias`, `deviceName`, `vendor`, `location` survive the current redaction). If any is present, T3 adds those keys or switches both subtrees to an allowlist (`type`, ports, `connectionType`, `band`, `rssi`, `children`).
   2. Correction to the D1 reason: the box runs `fwapcOps` before the host build (`await Promise.all(optionalTasks)`), not in parallel with it. The two ops run in parallel with each other, 10 s timeout each, so the worst case is +10 s per poll if FWAPC hangs. V3 measures poll time before and after.
