@@ -5,7 +5,7 @@ are #18–#21 and are out of scope. The SNMP Network Manager side (wired host �
 MoCA path) is a later, separate plan in that fork; this plan only fixes the contract it reads (see
 "Interface for SNMP Network Manager").
 
-Status: PLANNED. User decisions U1–U4 answered 2026-12-23: U1 = B, U2 = A, U3 = A, U4 = yes.
+Status: CP2 done (2.11.1 released and captured). U1–U4 answered 2026-12-23: U1 = B, U2 = A, U3 = A, U4 = yes. U5 and U6 PENDING USER.
 
 ## Goal and scope
 
