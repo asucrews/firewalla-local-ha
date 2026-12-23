@@ -450,6 +450,11 @@ def redact_runtime_init_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
                 for alarm in value
             ]
             continue
+        if key_lower in {"switchtopology", "switchinfo"}:
+            redacted[_redact_key(key, context)] = _redact_payload(
+                value, context, _is_host=True
+            )
+            continue
 
         redacted[_redact_key(key, context)] = _redact_value(
             key,

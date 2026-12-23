@@ -85,10 +85,72 @@ async def test_runtime_init_payload_requests_inactive_hosts() -> None:
     assert mock_send.await_count == 1
     assert mock_send.await_args_list[0].kwargs == {
         "message_type": "init",
-        "data": {"get": "0.0.0.0", "includeInactiveHosts": True},
+        "data": {
+            "get": "0.0.0.0",
+            "includeInactiveHosts": True,
+            "fwapcOps": [
+                {
+                    "body": {},
+                    "key": "switchTopology",
+                    "method": "GET",
+                    "path": "/status/wired_station",
+                },
+                {
+                    "body": {},
+                    "key": "switchInfo",
+                    "method": "GET",
+                    "path": "/status/switch",
+                },
+            ],
+        },
         "target": "0.0.0.0",
         "log_level": logging.DEBUG,
     }
+
+
+@pytest.mark.asyncio
+async def test_runtime_and_pairing_init_share_fwapc_op_builder() -> None:
+    """Test runtime and pairing init build fwapcOps through one shared helper."""
+    async with ClientSession() as session:
+        client = FirewallaApiClient(
+            session=session,
+            host="192.168.200.1",
+            gid="gid-123",
+            eid="eid-123",
+            aid="aid-123",
+            symmetric_key=TEST_SYMMETRIC_KEY,
+            device_name="Home Assistant",
+        )
+        with (
+            patch(
+                "custom_components.firewalla_local.api.client._build_fwapc_ops",
+                wraps=__import__(
+                    "custom_components.firewalla_local.api.client",
+                    fromlist=["_build_fwapc_ops"],
+                )._build_fwapc_ops,
+            ) as mock_builder,
+            patch.object(
+                client,
+                "_async_send_local_message",
+                AsyncMock(return_value={}),
+            ) as mock_send,
+        ):
+            await client.async_get_runtime_init_payload()
+            await client.async_get_pairing_runtime_init_payload()
+
+    assert mock_builder.call_count == 2
+    runtime_ops = mock_send.await_args_list[0].kwargs["data"]["fwapcOps"]
+    pairing_ops = mock_send.await_args_list[2].kwargs["data"]["fwapcOps"]
+    assert [(op["key"], op["path"]) for op in runtime_ops] == [
+        ("switchTopology", "/status/wired_station"),
+        ("switchInfo", "/status/switch"),
+    ]
+    assert [(op["key"], op["path"]) for op in pairing_ops] == [
+        ("stationControls", "/config/stations"),
+        ("switchTopology", "/status/wired_station"),
+        ("switchInfo", "/status/switch"),
+        ("fwapcCountry", "/config/country"),
+    ]
 
 
 @pytest.mark.asyncio
