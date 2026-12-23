@@ -523,8 +523,8 @@ Home Assistant.
   switches for every wireless network when Firewalla AP7 access points are
   present.
 - **General options:** Adjust the local polling interval, timing windows,
-  and automatic **Expose Wi-Fi client device trackers** setting without
-  re-pairing the box.
+  **Expose Wi-Fi client device trackers**, and **Expose wired switch client
+  device trackers** without re-pairing the box.
 - **AI assistant (MCP) tool access:** Choose how much of the integration to
   expose to AI assistants. Shown only on Home Assistant Core 2026.10 or newer;
   see [AI assistants and MCP](#ai-assistants-and-mcp).
@@ -1021,6 +1021,15 @@ The **Switch Status** attributes include:
 
 - `switch_name`, `switch_model`, `firmware_version`, and `ip_address`
 - `ports` — numerically sorted list of configured switch port numbers
+- `uplink_port`, `upstream_type`, `upstream_mac`, `upstream_name`,
+  `upstream_port` — populated from `switchTopology` when the switch appears in
+  the tree (omitted when absent or after 2 consecutive missing/malformed polls).
+  `uplink_port` is the switch's own uplink port (`int` when numeric, else
+  string); `upstream_type` is the parent node type (`box`, `switch`, or `ap`);
+  `upstream_mac`, `upstream_name`, and `upstream_port` identify the parent node
+  and port (for example `"eth3"` on the box, or an `int` port on an upstream
+  switch). Only Firewalla switches are visible in the topology; non-Firewalla
+  switches are not represented.
 - per-port VLAN configuration, sorted numerically for each port `<n>` in
   `ports`:
   - `port_<n>_pvid` — port VLAN ID (`int` or `null`)
@@ -1029,9 +1038,10 @@ The **Switch Status** attributes include:
   - `port_<n>_network` — resolved Firewalla network name for the port's
     `lanUid`, or `null` when unknown
 
-> Note: this phase exposes static switch identity and per-port VLAN
-> configuration only (read-only). Live switch telemetry (Phase 2) is deferred
-> and depends on a 2.6.1+ diagnostics dump (issue #3).
+> Note: this phase exposes static switch identity, per-port VLAN
+> configuration, and `switchTopology` uplink/upstream placement (read-only).
+> Live switch telemetry from `/status/switch` is tracked separately in issue
+> #22.
 
 ## Watched-host monitoring
 
@@ -1177,6 +1187,47 @@ point:
   is removed, its MAC-only device is removed too (unless another Firewalla
   Local entity remains on it) — a helper or other entity you attached to that
   device loses its device link when the device is removed
+
+### Automatic wired switch client trackers (network map)
+
+When **Expose wired switch client device trackers** is enabled in **System
+settings** (off by default), the integration creates a `device_tracker` entity
+for every wired host whose direct parent in `switchTopology` is a Firewalla
+switch (excluding the switch's own uplink port):
+
+- **Firewalla switches only:** only Firewalla switches appear in
+  `switchTopology`. Wired hosts directly on the Firewalla box, behind a
+  non-Firewalla switch, or wired behind an AP do not receive automatic wired
+  trackers or `switch_*` attributes
+- **Hidden, enabled, no extra tracked-client devices:** automatic wired
+  trackers follow the same visibility (`visible = False`), enabled state, and
+  MAC-only device behavior as automatic Wi-Fi trackers, and are deduplicated
+  with both hand-picked and Wi-Fi trackers (Wi-Fi attributes take precedence
+  when `staInfo` matches)
+- **Presence rule:** unlike Wi-Fi auto trackers, automatic wired trackers use
+  the same away-window presence rule (`device_tracker_away_window`) as
+  hand-picked trackers rather than tree presence, so a slow FWAPC poll or
+  brief disconnect does not immediately flip them to `not_home` (hosts unknown
+  to the host inventory report `not_home`)
+- **Network-map attributes:** while a wired client is attached to a Firewalla
+  switch port in `switchTopology`, both hand-picked and automatic trackers
+  expose `switch_mac` (normalized switch MAC), `switch_name` (from the switch
+  asset, falling back to the tree node name), `switch_port` (`int` when
+  numeric, string if non-numeric, omitted if empty/null), and `is_wired: true`.
+  Attributes are retained for up to 2 consecutive missing or malformed
+  `switchTopology` polls and cleared on the 3rd
+- **Startup cleanup limits:**
+  - When **Expose wired switch client device trackers** is on and **Expose Wi-Fi
+    client device trackers** is off, startup reconciliation keeps unpicked
+    trackers for hosts in the host inventory that are not current Wi-Fi
+    stations, and removes active Wi-Fi stations (skipping cleanup if the host
+    inventory is empty)
+  - If **Expose Wi-Fi client device trackers** remains on when you turn off
+    wired client trackers, existing wired auto trackers remain until their
+    hosts leave the Firewalla host inventory
+  - If only wired client trackers are enabled, a former Wi-Fi auto tracker whose
+    client is offline at startup remains until it is seen on Wi-Fi again or
+    leaves the host inventory
 
 ## Rule-backed switches
 
