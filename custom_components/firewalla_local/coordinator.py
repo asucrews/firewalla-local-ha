@@ -301,6 +301,8 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
                     self.wireless_manager.get_access_points(),
                     prune=False,
                 )
+        elif self.integration_manager is not None:
+            self.integration_manager.async_reconcile_primary_device_macs()
         if self.alarm_manager is not None:
             self.alarm_manager.handle_refresh(snapshot)
 

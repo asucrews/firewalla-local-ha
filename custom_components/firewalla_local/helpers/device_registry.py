@@ -65,13 +65,43 @@ def find_other_device_with_connection(
     registry: dr.DeviceRegistry,
     connection: tuple[str, str],
     device_id: str,
+    config_entry_id: str | None = None,
 ) -> dr.DeviceEntry | None:
     """Return another device that already claims ``connection``, if any.
 
-    Core 2026.8 added :meth:`async_get_devices` and deprecated
-    :meth:`async_get_device`. Checking across all entries keeps shared MAC
-    collision avoidance working on both single-entry and multi-entry Core.
+    On the single-entry device model (Core 2026.10+) when ``config_entry_id``
+    is provided, only devices owned by that config entry can collide, so
+    devices from other entries are ignored. On the multi-entry model (or when
+    ``config_entry_id`` is omitted), Core 2026.8+ checks all entries via
+    :meth:`async_get_devices` and older Core falls back to
+    :meth:`async_get_device`.
     """
+    if config_entry_id is not None and hasattr(dr.DeviceEntry, "config_entry_id"):
+        if hasattr(registry, "async_get_device_by_connection"):
+            existing = registry.async_get_device_by_connection(
+                connection, config_entry_id
+            )
+            if existing is not None and existing.id != device_id:
+                return existing
+            return None
+        if hasattr(registry, "async_get_devices"):
+            for candidate in registry.async_get_devices(
+                connections={connection}, config_entry_id=config_entry_id
+            ):
+                if candidate.id != device_id and device_belongs_to_entry(
+                    candidate, config_entry_id
+                ):
+                    return candidate
+            return None
+        existing = registry.async_get_device(connections={connection})
+        if (
+            existing is not None
+            and existing.id != device_id
+            and device_belongs_to_entry(existing, config_entry_id)
+        ):
+            return existing
+        return None
+
     if hasattr(registry, "async_get_devices"):
         for candidate in registry.async_get_devices(connections={connection}):
             if candidate.id != device_id:

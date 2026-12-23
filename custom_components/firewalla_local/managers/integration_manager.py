@@ -270,6 +270,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         self._internet_quality_samples: tuple[FirewallaInternetQualitySample, ...] = ()
         self._network_names_by_uuid: Mapping[str, str] | None = None
         self._network_names_cache_data: FirewallaRuntimeSnapshot | None = None
+        self._logged_skipped_macs: set[tuple[str, str]] = set()
 
     def handle_refresh(self, snapshot: FirewallaRuntimeSnapshot) -> None:
         """Shape manager-owned appliance views from one refresh snapshot."""
@@ -3011,6 +3012,64 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
             sw_version=system_info.software_version,
         )
 
+    def async_reconcile_primary_device_macs(
+        self,
+        router_device: dr.DeviceEntry | None = None,
+    ) -> None:
+        """Ensure the primary Firewalla device carries its physical port MACs.
+
+        On the single-entry device model (Home Assistant 2026.10+), connections
+        are unique per config entry, so adding physical port MACs cannot merge
+        with or collide against another integration's device. On older
+        multi-entry Core, keep existing behavior untouched.
+        """
+        if not hasattr(dr.DeviceEntry, "config_entry_id"):
+            return
+
+        if router_device is None:
+            router_device = self.async_ensure_primary_device()
+
+        candidate_connections: set[tuple[str, str]] = set()
+        for port_state in self.get_system_ports().values():
+            formatted_mac = _valid_formatted_mac(port_state.mac)
+            if formatted_mac is not None:
+                candidate_connections.add((dr.CONNECTION_NETWORK_MAC, formatted_mac))
+
+        missing_connections = candidate_connections - router_device.connections
+        if not missing_connections:
+            return
+
+        device_registry = dr.async_get(self.coordinator.hass)
+        connections_to_add: set[tuple[str, str]] = set()
+        for connection in sorted(missing_connections):
+            existing = find_other_device_with_connection(
+                device_registry,
+                connection,
+                router_device.id,
+                config_entry_id=self.entry.entry_id,
+            )
+            if existing is not None:
+                mac = connection[1]
+                key = ("primary", mac)
+                if key not in self._logged_skipped_macs:
+                    self._logged_skipped_macs.add(key)
+                    LOGGER.debug(
+                        "Skipping MAC connection %s for primary Firewalla device; "
+                        "already owned by device %s",
+                        mac,
+                        existing.id,
+                    )
+                continue
+            connections_to_add.add(connection)
+
+        if not connections_to_add:
+            return
+
+        device_registry.async_update_device(
+            router_device.id,
+            new_connections={*router_device.connections, *connections_to_add},
+        )
+
     def async_reconcile_tracked_client_devices(
         self,
         selected_macs: tuple[str, ...],
@@ -3117,6 +3176,7 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
         """Create, update, and optionally prune AP7 access-point devices."""
         device_registry = dr.async_get(self.coordinator.hass)
         router_device = self.async_ensure_primary_device()
+        self.async_reconcile_primary_device_macs(router_device)
         expected_identifiers = {
             self.build_ap_device_identifier(ap.asset_id) for ap in access_points
         }
@@ -3165,14 +3225,18 @@ class FirewallaIntegrationManager(FirewallaBaseManager):
                         device_registry,
                         connection,
                         device.id,
+                        config_entry_id=self.entry.entry_id,
                     )
                     if existing is not None:
-                        LOGGER.debug(
-                            "Skipping MAC connection for Firewalla asset %s; "
-                            "already owned by device %s",
-                            ap.asset_id,
-                            existing.id,
-                        )
+                        key = ("asset", asset_mac)
+                        if key not in self._logged_skipped_macs:
+                            self._logged_skipped_macs.add(key)
+                            LOGGER.debug(
+                                "Skipping MAC connection for Firewalla asset %s; "
+                                "already owned by device %s",
+                                ap.asset_id,
+                                existing.id,
+                            )
                     else:
                         device_registry.async_update_device(
                             device.id,
