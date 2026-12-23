@@ -96,8 +96,10 @@ Captured 2026-12-23 from a live 2.11.1 redacted diagnostics dump (one install wi
 
 D1. **Fetch on every poll, inside the same init.** Add `switchTopology` (`/status/wired_station`) and
     `switchInfo` (`/status/switch`) as `fwapcOps` to `async_get_runtime_init_payload`. Reason: the ops
-    run in parallel with the host build the box does anyway, so there is no extra round trip; a
-    separate, less frequent init would rebuild the whole host list just for the tree, which costs more.
+    run inside the init the poll sends anyway, so there is no extra round trip; a separate, less
+    frequent init would rebuild the whole host list just for the tree, which costs more. (Corrected at
+    CP1: the box runs the ops before the host build, in parallel with each other, 10 s timeout each, so
+    a hung FWAPC adds at most ~10 s to a poll.)
     The box's 15 s init cache doesn't interact with minute-scale polling. Share one op-builder helper
     with the pairing init so the paths and keys are defined once. Don't add `stationControls` or
     `fwapcCountry` to the poll (not needed).
@@ -111,8 +113,7 @@ D3. **Tracker attributes** (only when the host's direct parent in the tree is a 
     - `switch_mac`: the parent switch node `mac`, formatted with `dr.format_mac` (lowercase, colons).
     - `switch_name`: the switch name. Prefer the name from `networkConfig.apc.assets` for that switch
       (the name HA already shows on the switch device), fall back to the tree node `name`.
-    - `switch_port`: the host node's `parent_port`; an int when it is a whole number, else the string
-      as given.
+    - `switch_port`: the host node's `parent_port`, converted by the D14 port rule.
     - `is_wired: true`.
     The key `switch_name` matches the existing Switch Status attribute. No key uses the word `device`
     (vocabulary rule). Wi-Fi attributes are unchanged and still come from `staInfo`; when `staInfo`
@@ -121,13 +122,17 @@ D4. **No switch attributes when the attachment is unknown or upstream.** A host 
     behind a non-Firewalla switch, behind an AP's wired port, or missing from the tree gets no
     `switch_*` keys (and no `is_wired` from the tree). A host whose `parent_port` equals its switch's own
     `child_port` (the uplink port) is upstream of the switch, not attached to it: no `switch_*` keys
-    (subject to U3 and the T2 payload facts).
+    (U3 = A). CP2: the box already leaves these out (0 such hosts); keep the guard anyway. The wired
+    `device` nodes directly under the `box` (on the box's LAN port, behind a non-Firewalla switch) get
+    nothing from the tree, and T4 never auto-creates trackers for them.
 D5. **Redaction.** In `redact_runtime_init_payload`, redact `switchTopology` and `switchInfo` subtrees
     with the host-sensitive rule set (`name`, `ip`, and the other `_HOST_SENSITIVE_KEYS`) on every
     node, on top of the global keys (`mac` → consistent MAC token, `ssid`, IPv4 pattern). Keep `type`,
     `connectionType`, `parent_port`, `child_port`, `band`, `rssi` and the tree structure, so a dump
     still shows the shape. Dict keys that are MACs are already tokenised by `_redact_key`; a uid key
-    that isn't a MAC stays (it is an opaque id).
+    that isn't a MAC stays (it is an opaque id). CP2: this leaves `switchInfo` free text and hashes in
+    diagnostics (`wgPubKey`, `lldps[].sys_name` / `remote_id` / `sys_description`, `lastConfigHash`,
+    `snosMd5`). Fixed in T3 per U5.
 D6. **AP client counts keep their current source.** Change `_build_ap_client_counts` to use `staInfo`
     first and the tree only when there is no `staInfo` data at all. Reason: the Clients sensors were
     verified against the app on `staInfo`; polling the tree must not change them. Recorded as a
@@ -140,10 +145,16 @@ D8. **Switch Status uplink attributes.** For each Firewalla switch found in the 
     the switch asset): `uplink_port` (the switch node `child_port`), `upstream_type` (parent node `type`:
     `box` / `switch` / `ap`), `upstream_mac`, `upstream_name`, `upstream_port` (the switch node
     `parent_port`). Absent when the switch isn't in the tree. Reason: issue scope item 4, and SNMP NM
-    needs the switch's uplink port to tell "attached" from "upstream".
-D9. **`switchInfo` is captured, not published.** Poll and redact it (D1, D5), record its shape, and
-    open a follow-up issue if it carries usable live data. Reason: shape unknown; #3's earlier research
-    found no live switch telemetry elsewhere in the payload.
+    needs the switch's uplink port to tell "attached" from "upstream". Ports use the D14 rule
+    (`uplink_port: 1`, `upstream_port: "eth3"`-style strings stay strings). Match the switch node to
+    its asset by normalized MAC (CP2: tree MAC = `apc.assets` key = `switchInfo` key).
+    **Source confirmed at CP2: `switchTopology`, not `switchInfo.lldps`.** LLDP on a shared uplink
+    segment lists several neighbours on the uplink port and doesn't name the logical parent or its
+    port; the tree gives exactly one parent and the port on it.
+D9. **`switchInfo` is captured, not published, in 2.12.0.** Poll and redact it (D1, D5/U5). CP2 shows
+    it carries live switch telemetry (MAC table with `portId`, per-port link/speed/PoE/STP/counters,
+    LLDP, CPU/memory/firmware/uptime). Publishing it is a separate release: the follow-up issue is
+    drafted under "D9 follow-up issue (draft)"; creating it is U6.
 D10. **New topology model.** Add a small parsed model (for example `FirewallaWiredAttachment`: host MAC,
     switch MAC, switch asset id, port) built once per refresh in the wireless manager, with a lookup by
     host MAC. Don't widen `FirewallaWirelessConnection`. Parsing tolerates any malformed node (skip it).
@@ -157,6 +168,23 @@ D13. **Release notes live in the GitHub release, not in the repo.** `docs/RELEAS
     release notes in the GitHub release body, and USER_GUIDE has no changelog. T1b is version-only:
     no USER_GUIDE edit (2.11.1 changes no user-facing attribute or entity). The coordinator writes the
     2.11.1 release body. USER_GUIDE changes come only with T5 (D11). (Planner call, CP1 question 2.)
+D14. **Port rule (CP2, adopts the implementer's proposal).** Every port value the box sends is a string
+    (`"2"`, `"1"`, `"eth3"`, `"eth1.48"`, `"ath01"`, `""`) or `null`. One helper converts them for
+    `switch_port`, `uplink_port` and `upstream_port`: an ASCII whole-number string (`str.isdigit()`
+    on the stripped value) becomes an `int`; `""`, whitespace-only and `null` mean "no port" and the
+    attribute is left out; anything else is published as the string given. Reason: switch ports then
+    match the ints Switch Status already uses in `ports`, and box/AP interface names stay readable.
+    The D4 uplink guard compares the raw strings, before conversion.
+D15. **Wired auto-tracker presence (CP2, planner call).** T4 trackers are created only for wired
+    `device` nodes whose direct parent is a `switch` and whose `parent_port` isn't that switch's
+    `child_port`. Their state uses `host_manager.is_device_tracker_home(host)`, the same rule as picked
+    trackers, not tree presence. Reasons: the tree holds only online hosts, so tree presence would
+    flip a tracker to `not_home` whenever one FWAPC call is slow or a host drops out for a poll; the
+    host manager's away window is the presence the user already tuned and the picked wired trackers
+    already use, so a picked and an auto wired tracker behave the same. The tree decides only which
+    trackers exist and which `switch_*` keys they carry. A host the host manager doesn't know is
+    `not_home`. Created trackers persist through restarts from the entity registry, like the Wi-Fi
+    auto trackers; never create one for a MAC that already has a picked or Wi-Fi tracker.
 
 ### User decisions (answered 2026-12-23)
 
@@ -169,8 +197,7 @@ U1. **Which hosts get trackers with switch attributes?**
     - B: new option "Wired client trackers" (default off), like the Wi-Fi option: hidden auto trackers
       for every wired host found behind a Firewalla switch. Each one gets its own MAC-only device on HA
       2026.10+ (as the 2.10.1 Wi-Fi trackers do), so expect one new tracker and one new device per wired
-      host on the switches. Presence: `home` while the host is in the tree (fixed after T2 shows
-      whether offline hosts are in the tree; otherwise the host manager's away window).
+      host on the switches. Presence: the host manager's away window (D15, settled at CP2).
     - Recommendation: **B**, turned on for this instance after install. A is a subset of B's code.
 U2. **Release route for the capture build.** The capture needs the new `fwapcOps` installed live.
     - A: release **2.11.1** after CP1 (fwapcOps + redaction + D6 only; no new attributes), user
@@ -193,6 +220,57 @@ U4. **`is_wired: true` on trackers from the tree.** Checked: SNMP NM 0.1.12 uses
     - Recommendation: **set it** (D3). Wording for the user: "wired trackers will say is_wired: true;
       SNMP NM is unaffected until its wired-edge plan".
 
+### PENDING USER (CP2)
+
+U5. **How to close the `switchInfo` redaction gaps (T3)?** The 2.11.1 diagnostics keep `wgPubKey`,
+    `lldps[].sys_name` / `remote_id` / `sys_description`, `lastConfigHash` and `snosMd5`.
+    - A: blocklist. Add `wgpubkey` to `_SENSITIVE_KEYS` and a `_SWITCH_INFO_SENSITIVE_KEYS` set
+      (`sys_name`, `remote_id`, `sys_description`, `lastconfighash`, `snosmd5`) applied inside
+      `switchInfo`. Smallest change, but a key a future firmware adds leaks until someone notices.
+    - B: allowlist for both subtrees. Keys outside the list keep their name but their value becomes
+      `**REDACTED**` (so new fields still show up in a dump), and MAC values in kept keys still become
+      MAC tokens. `switchTopology`: `type`, `connectionType`, `parent_port`, `child_port`, `band`,
+      `rssi`, `children` (plus `mac` tokenised; `name`, `ip`, `ssid` redacted). `switchInfo`: the
+      numeric, boolean and enum fields recorded in Payload facts (`ts`, `sysUptime`, `procUptime`,
+      `version`, `model`, `epoch`, timestamps, `activeBranch`, `ports[]` fields, `systemStatus`
+      numbers/firmware/model, `firmwareInfo` versions/sizes/times, LEDs, `healthy`, ACL counts,
+      `mac_addresses[]` `vlanId`/`portId` with `mac` tokenised, `lldps[]` `port`/`chassis_type`/
+      `remote_type`/`capability_enabled` with `chassis_id` tokenised).
+    - Recommendation: **B for both**. Users attach diagnostics to public issues; the tree's schema
+      is fully known and small, and `switchInfo` is large, vendor-owned and grows with firmware.
+      Keeping the key names means the D9 follow-up can still see new fields.
+U6. **Create the D9 follow-up issue** (text below) in the fork now? Recommendation: **yes**, right
+    after this plan commit, linked from #3; it's public-safe as drafted. Work on it starts only
+    after 2.12.0 is verified.
+
+### D9 follow-up issue (draft, public-safe)
+
+Title: `Expose live switch telemetry from /status/switch`
+
+Body:
+
+> Since 2.11.1 the runtime poll fetches FWAPC `/status/switch` (`switchInfo`) and keeps it in the
+> redacted diagnostics, but nothing publishes it. A capture from Firewalla switches shows it carries,
+> per switch (keyed by switch MAC):
+>
+> - `systemStatus`: CPU and memory use, temperature, power draw and PoE budget use, fan status,
+>   uptime, firmware and hardware version.
+> - `ports[]` (one per port): `linkUp`, `linkSpeed` (Mb/s), `poeStatus`, STP `portRole` /
+>   `portState`, byte / frame / error / discard counters, MTU, SFP metadata on SFP ports.
+> - `mac_addresses[]`: the switch MAC table (`mac`, `vlanId`, `portId`). The uplink port holds every
+>   upstream MAC, so it can't be read as "attached to this port" on its own.
+> - `lldps[]`: LLDP neighbours per port (several on a shared uplink segment).
+> - `healthy`, `systemLED`, `faultLED`, ACL counts.
+>
+> Questions for the plan:
+> 1. Which of these become entities (switch CPU / memory / temperature / PoE budget sensors; per-port
+>    link and speed) and which stay attributes on Switch Status?
+> 2. Per-port entities: enabled by default, or created disabled (10 ports per switch)?
+> 3. Counters: total-increasing sensors, or leave traffic to SNMP where it already exists?
+> 4. Does the MAC table add anything over the wired topology tree from 2.12.0 (#3)?
+>
+> Out of scope: `/switch/metrics/<uid>` (NDJSON stream, can't go through `fwapcOps`).
+
 ## Allowed visible changes
 
 After 2.11.1 (U2 = A):
@@ -209,8 +287,10 @@ After 2.12.0:
   `is_wired: true`.
 - Switch Status gains `uplink_port`, `upstream_type`, `upstream_mac`, `upstream_name`,
   `upstream_port`.
-- If U1 = B and the user enables the option: new hidden wired trackers, one MAC-only device each.
+- If U1 = B and the user enables the option: new hidden wired trackers, one MAC-only device each,
+  only for wired hosts on a Firewalla switch port (none for hosts on the box's own LAN port).
   Option off = no new entities.
+- Diagnostics: `switchInfo` (and `switchTopology` if U5 = B) redacted more tightly; no other change.
 - No existing attribute renamed or removed; no entity ID change.
 
 ## Verification
@@ -227,12 +307,22 @@ V2. Tests, synthetic fixtures only (placeholder MACs/names):
     - D6: with both tree and `staInfo`, AP counts equal the `staInfo` counts; tree-only still works.
     - D2: tree missing for 1–2 polls keeps attributes; on the 3rd they go; a malformed tree is
       treated as missing.
-    - D3/D4: host under a switch gets the four keys; port int vs string; host on box / under AP /
-      not in tree / on the uplink port gets none; Wi-Fi host keeps Wi-Fi keys and no switch keys;
-      switch name from assets, falling back to the node.
-    - D8: switch status uplink attributes; switch not in tree → keys absent.
-    - U1 = B: option off → no new trackers; on → hidden trackers for tree wired hosts only, no
-      duplicates with picked or Wi-Fi trackers, the removal path matches 2.10.1's.
+    - D14: `"2"` → 2, `" 3 "` → 3, `"eth3"` / `"eth1.48"` → unchanged string, `""` / `null` → key
+      absent.
+    - D3/D4: host under a switch gets the four keys; host on box / under AP / not in tree / on the
+      uplink port gets none; Wi-Fi host keeps Wi-Fi keys and no switch keys; switch name from
+      assets, falling back to the node.
+    - D8: switch status uplink attributes (`uplink_port` int, `upstream_port` string for a box
+      interface, `upstream_type: box`); switch not in tree → keys absent; asset match by normalized
+      MAC.
+    - redaction (U5): a synthetic `switchInfo` with `wgPubKey`, LLDP `sys_name` / `remote_id` /
+      `sys_description`, `lastConfigHash`, `snosMd5` and an unknown free-text key comes out with none
+      of those values; numeric port counters and `portId` survive; with B, an unknown key keeps its
+      name and loses its value.
+    - U1 = B / D15: option off → no new trackers; on → hidden trackers only for wired hosts whose
+      parent is a switch (none for hosts under the box), no duplicates with picked or Wi-Fi trackers;
+      state follows `is_device_tracker_home` (a host missing from one tree stays `home`); the removal
+      path matches 2.10.1's.
     - vocabulary test still passes (no `device` in new keys).
 V3. Live capture (after 2.11.1 install): user downloads diagnostics; T2 fills "Payload facts"; AP
     Clients values unchanged vs before install; no new Firewalla Local errors; poll duration not
@@ -257,13 +347,16 @@ T2. Payload facts: from the user's redacted diagnostics (given to the implemente
     (plan only).
 — **CP2** after T2. Stop. Coordinator brings U3 (and any shape surprise that changes D3/D4/D8) to the
     user before T3.
-T3. D10 model + D3/D4 tracker attributes + D8 Switch Status attributes, with tests. One commit.
+T3. D10 model + D14 port helper + D3/D4 tracker attributes + D8 Switch Status attributes + the
+    `switchInfo` redaction fix per U5 (and the `switchTopology` allowlist if U5 = B), with tests.
+    One commit. Don't start T3 until U5 is answered.
 T4. U1 = B only: wired client trackers option (config flow options step, translations, default off,
-    tracker creation/removal like the Wi-Fi option), with tests. One commit.
+    tracker creation/removal like the Wi-Fi option), creation set and presence per D15, with tests.
+    One commit.
 T5. D11 docs, version 2.12.0 in `manifest.json` and `pyproject.toml` (D12). One commit.
 — **CP3** after T5. Stop and report.
 T6 (coordinator): merge, tag 2.12.0, zip, release; user installs (and enables the option if U1 = B);
-    V4; update #3; open the D9 follow-up if `switchInfo` has live data.
+    V4; update #3. The D9 follow-up issue is created per U6 (not tied to T6).
 
 ## Checkpoints
 
@@ -306,16 +399,20 @@ Device tracker (`device_tracker.*`, platform `firewalla_local`), state `home` / 
 | `is_wired` | `true` | host found wired in the tree (also `false` for Wi-Fi, as today) |
 | `switch_mac` | parent Firewalla switch MAC, `aa:bb:cc:dd:ee:ff` | direct parent is a Firewalla switch and port is not its uplink |
 | `switch_name` | switch name as HA shows it | same |
-| `switch_port` | port on that switch as the Firewalla app numbers it; int, or string if not numeric | same |
+| `switch_port` | port on that switch as the Firewalla app numbers it (1-based); int, or string if not numeric (D14) | same |
 | `ap_mac`, `bssid`, `access_point`, `ssid`, `band` | unchanged (Wi-Fi) | Wi-Fi host |
 
 Switch Status (`binary_sensor.*`, Firewalla switch):
 
 | Attribute | Value |
 |---|---|
-| `uplink_port` | the switch's own uplink port |
+| `uplink_port` | the switch's own uplink port (int) |
 | `upstream_type` | `box` / `switch` / `ap` |
-| `upstream_mac`, `upstream_name`, `upstream_port` | parent node and the port on it |
+| `upstream_mac`, `upstream_name`, `upstream_port` | parent node and the port on it (a box LAN interface name such as `eth3` stays a string) |
+
+Tracker state for auto wired trackers follows the host manager's away window (D15), so `home` plus
+`switch_*` keys can lag a disconnect by that window; the `switch_*` keys themselves drop after the
+D2 retention once the host leaves the tree.
 
 The switch's MAC is a MAC connection on the Firewalla Local switch device (since 2.9.0). SNMP NM sees
 the same physical switch as a separate SNMP device without a MAC, so the later plan needs the
@@ -332,10 +429,11 @@ You are the IMPLEMENTER for Firewalla Local 2.12.0 (wired switch topology, issue
 asucrews/firewalla-local-ha#3). Follow .claude/agents/implementer.md in
 /srv/secure_share/home-assistant and the plan
 /srv/secure_share/home-assistant/firewalla-local-ha/plans/in-process/FIREWALLA_LOCAL_2_12_0_WIRED_TOPOLOGY_3_IN-PROCESS.md
-(read it fully first; decisions D1–D11 and the user's answers to U1–U4 are binding).
+(read it fully first; decisions D1–D15 and the user's answers to U1–U6 are binding).
 
-Repo: /srv/secure_share/home-assistant/firewalla-local-ha. Create branch
-feat/2-12-0-wired-topology-3 from main (c90c9e0). Do NOT touch, stage or commit
+Repo: /srv/secure_share/home-assistant/firewalla-local-ha. T1/T1b were on
+feat/2-12-0-wired-topology-3 (released as 2.11.1); T3 onward continues on
+feat/2-12-0-wired-topology-3b. Don't start T3 until the coordinator gives you the U5 answer. Do NOT touch, stage or commit
 plans/completed/FIREWALLA_LOCAL_2_11_0_GOLD_PORT_MACS_16_COMPLETED.md (another session's
 uncommitted change). Stage files by name; never git add -A or commit -a.
 
