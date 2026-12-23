@@ -105,3 +105,11 @@ CP1 round 1 (2026-12-23): commits 899f193 and 1e5d278.
   - The SNMP Switch Manager gateway device is unchanged.
 
 ## Done
+
+2026-12-22: 2.11.0 released, installed and verified live (V3).
+- The Firewalla Local gateway device holds the 4 port MACs.
+- The UPnP gateway device is unchanged.
+- No other device changed.
+- All earlier entities are kept, and none are unavailable.
+
+2026-12-22: SNMP Network Manager 0.1.12 (asucrews/snmp-network-manager#5) installed and draws the gateway→AP edge; #16 closed.
