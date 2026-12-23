@@ -127,3 +127,5 @@ CP1 round 1 (2026-12-22): commits eacdf94, 294bd6a, 9417811, ac6d49f, 0d9ba6a.
   - band sensors can appear without a reload.
 
 ## Done
+
+2026-12-23: 2.10.2 installed and verified. 195 entities, 0 unavailable. An offline Wi-Fi client went home → not_home. #15 closed.

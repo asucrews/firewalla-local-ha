@@ -87,4 +87,21 @@ T3 (coordinator): merge, tag, zip, release; update #16.
 
 ## Review log
 
+CP1 round 1 (2026-12-23): commits 899f193 and 1e5d278.
+- Pre-review (Sonnet): PASS. ruff and mypy clean. pytest: 835 passed on HA 2026.2; 995 passed and 1 skipped on HA 2026.10.4.
+- Review (Opus, high): APPROVED. Read the HA 2026.10.4 source.
+  - A MAC also held by another integration's device triggers no collision handling, merge, via-device change or repair.
+  - The other integrations' `async_get_or_create` only looks up devices within their own entry.
+- Implementer deviations accepted:
+  - the AP MAC-skip test now branches on the device model;
+  - a coordinator `elif` runs the primary-MAC reconcile when there is no wireless manager.
+- D4 wording: on multi-entry HA, nothing is added to the primary device. No skip rule applies there.
+- Follow-ups, added to #17:
+  - Guard against a tracker MAC that equals a port MAC. It cannot happen with live data: none of the 57 trackers has one.
+  - Remove the dead fallback branches in `find_other_device_with_connection`.
+  - The skip-log set is never cleared.
+- V3 additions:
+  - The Firewalla gateway device name is unchanged.
+  - The SNMP Switch Manager gateway device is unchanged.
+
 ## Done
