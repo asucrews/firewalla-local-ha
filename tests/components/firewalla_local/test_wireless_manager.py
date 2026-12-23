@@ -13,6 +13,7 @@ from custom_components.firewalla_local.coordinator import (
 )
 from custom_components.firewalla_local.managers.wireless_manager import (
     FirewallaWirelessManager,
+    normalize_topology_port,
 )
 
 
@@ -1256,3 +1257,172 @@ def test_topology_tree_retained_for_two_missing_or_malformed_polls_then_dropped(
         {"networkConfig": base_apc, "switchTopology": {"info": {"tree": []}}}
     )
     assert manager.get_topology_tree() == ()
+
+
+def test_normalize_topology_port_d14() -> None:
+    """Test D14 port normalization converts whole numbers and drops empty/null."""
+    assert normalize_topology_port("2") == 2
+    assert normalize_topology_port(" 3 ") == 3
+    assert normalize_topology_port("0") == 0
+    assert normalize_topology_port("eth3") == "eth3"
+    assert normalize_topology_port("eth1.48") == "eth1.48"
+    assert normalize_topology_port("ath01") == "ath01"
+    assert normalize_topology_port("") is None
+    assert normalize_topology_port("   ") is None
+    assert normalize_topology_port(None) is None
+    assert normalize_topology_port(True) is None
+    assert normalize_topology_port("²") == "²"
+
+
+def test_wired_topology_attachments_and_switch_uplinks() -> None:
+    """Test D3/D4/D8/D10 wired attachments, uplink guards, and switch uplinks."""
+    manager = _make_manager()
+    payload: dict[str, object] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    # Uppercase / dash-separated key tests normalized MAC matching.
+                    "02-00-00-00-02-01": {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Core Switch (Asset)"},
+                    },
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    },
+                }
+            }
+        },
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "name": "Router Box",
+                        "mac": "02:00:00:00:00:01",
+                        "parent_port": None,
+                        "child_port": "",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "name": "Core Switch (Tree)",
+                                "mac": "02:00:00:00:02:01",
+                                "connectionType": "wired",
+                                "parent_port": "eth3",
+                                "child_port": "1",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "NAS",
+                                        "mac": "02:00:00:00:AA:01",
+                                        "connectionType": "wired",
+                                        "parent_port": " 3 ",
+                                        "child_port": "",
+                                    },
+                                    {
+                                        "type": "device",
+                                        "name": "Uplink Host",
+                                        "mac": "02:00:00:00:AA:02",
+                                        "connectionType": "wired",
+                                        "parent_port": "1",
+                                        "child_port": "",
+                                    },
+                                    {
+                                        "type": "switch",
+                                        "name": "Desk Switch (Tree)",
+                                        "mac": "02:00:00:00:03:01",
+                                        "connectionType": "wired",
+                                        "parent_port": "4",
+                                        "child_port": "1",
+                                        "children": [
+                                            {
+                                                "type": "device",
+                                                "name": "Desk PC",
+                                                "mac": "02:00:00:00:AA:03",
+                                                "connectionType": "wired",
+                                                "parent_port": "2",
+                                            }
+                                        ],
+                                    },
+                                    "malformed-child",
+                                ],
+                            },
+                            {
+                                "type": "ap",
+                                "name": "Lab AP",
+                                "mac": "02:00:00:00:01:01",
+                                "parent_port": "eth2",
+                                "child_port": "eth1.48",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "AP Wired Client",
+                                        "mac": "02:00:00:00:AA:04",
+                                        "connectionType": "wired",
+                                        "parent_port": "eth0",
+                                    }
+                                ],
+                            },
+                            {
+                                "type": "device",
+                                "name": "Direct Box Client",
+                                "mac": "02:00:00:00:AA:05",
+                                "connectionType": "wired",
+                                "parent_port": "eth3",
+                            },
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+
+    manager.handle_refresh(payload)
+
+    # Host under Core Switch (name prefers apc.assets).
+    nas = manager.get_wired_attachment("02:00:00:00:aa:01")
+    assert nas is not None
+    assert nas.host_mac == "02:00:00:00:aa:01"
+    assert nas.switch_mac == "02:00:00:00:02:01"
+    assert nas.switch_asset_id == "02-00-00-00-02-01"
+    assert nas.switch_name == "Core Switch (Asset)"
+    assert nas.switch_port == 3
+
+    # Host under Desk Switch (not in apc.assets -> falls back to tree node name).
+    desk_pc = manager.get_wired_attachment("02:00:00:00:AA:03")
+    assert desk_pc is not None
+    assert desk_pc.switch_mac == "02:00:00:00:03:01"
+    assert desk_pc.switch_asset_id is None
+    assert desk_pc.switch_name == "Desk Switch (Tree)"
+    assert desk_pc.switch_port == 2
+
+    # Uplink port host, AP wired host, direct box host, missing host -> None.
+    assert manager.get_wired_attachment("02:00:00:00:AA:02") is None
+    assert manager.get_wired_attachment("02:00:00:00:AA:04") is None
+    assert manager.get_wired_attachment("02:00:00:00:AA:05") is None
+    assert manager.get_wired_attachment("02:00:00:00:AA:99") is None
+
+    # Switch uplink for Core Switch (matched by normalized MAC).
+    uplink = manager.get_switch_uplink("02-00-00-00-02-01")
+    assert uplink is not None
+    assert uplink.uplink_port == 1
+    assert uplink.upstream_type == "box"
+    assert uplink.upstream_mac == "02:00:00:00:00:01"
+    assert uplink.upstream_name == "Router Box"
+    assert uplink.upstream_port == "eth3"
+
+    # D2 retention: 2 bad polls keep parsed attachments & uplinks; 3rd drops.
+    missing: dict[str, object] = {"networkConfig": payload["networkConfig"]}
+    manager.handle_refresh(missing)
+    assert manager.get_wired_attachment("02:00:00:00:AA:01") is not None
+    assert manager.get_switch_uplink("02-00-00-00-02-01") is not None
+
+    manager.handle_refresh(
+        {"networkConfig": payload["networkConfig"], "switchTopology": "bad"}
+    )
+    assert manager.get_wired_attachment("02:00:00:00:AA:01") is not None
+    assert manager.get_switch_uplink("02-00-00-00-02-01") is not None
+
+    manager.handle_refresh(missing)
+    assert manager.get_wired_attachment("02:00:00:00:AA:01") is None
+    assert manager.get_switch_uplink("02-00-00-00-02-01") is None

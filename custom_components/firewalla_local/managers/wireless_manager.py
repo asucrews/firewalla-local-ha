@@ -15,7 +15,11 @@ from homeassistant.util.json import JsonObjectType
 
 from ..api import FirewallaApiClient
 from ..coordinator import FirewallaConfigEntry, FirewallaDataUpdateCoordinator
-from ..models import FirewallaAccessPointStatus
+from ..models import (
+    FirewallaAccessPointStatus,
+    FirewallaSwitchUplink,
+    FirewallaWiredAttachment,
+)
 from ..utils.values import normalized_epoch_seconds
 from .base_manager import FirewallaBaseManager
 
@@ -48,7 +52,12 @@ _RAW_DISABLE_ACL_KEY: Final = "disableAcl"
 _RAW_LED_KEY: Final = "led"
 _RAW_TYPE_KEY: Final = "type"
 _RAW_AP_TYPE_KEY: Final = "ap"
+_RAW_SWITCH_TYPE_KEY: Final = "switch"
 _RAW_DEVICE_TYPE_KEY: Final = "device"
+_RAW_CONNECTION_TYPE_KEY: Final = "connectionType"
+_RAW_WIRED_CONNECTION_TYPE: Final = "wired"
+_RAW_PARENT_PORT_KEY: Final = "parent_port"
+_RAW_CHILD_PORT_KEY: Final = "child_port"
 _RAW_CHILDREN_KEY: Final = "children"
 _RAW_HOSTS_KEY: Final = "hosts"
 _RAW_STA_INFO_KEY: Final = "staInfo"
@@ -115,6 +124,29 @@ _RAW_USE_DFS_CHANNELS_KEY: Final = "useDfsChannels"
 _CANONICAL_BAND_ORDER: Final = {"2g": 0, "5g": 1, "6g": 2}
 _MAC_RE: Final = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")
 _MAX_MISSING_TOPOLOGY_POLLS: Final = 2
+
+
+def _raw_port_str(value: object) -> str | None:
+    """Return a stripped non-empty raw port string for D4 uplink comparison."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value) if value >= 0 else None
+    return _as_str(value)
+
+
+def normalize_topology_port(value: object) -> int | str | None:
+    """Normalize a switchTopology port value per D14.
+
+    ASCII whole-number strings become ``int``; ``""``, whitespace-only, and
+    ``None`` return ``None``; non-numeric strings are returned stripped.
+    """
+    raw = _raw_port_str(value)
+    if raw is None:
+        return None
+    if raw.isascii() and raw.isdigit():
+        return int(raw)
+    return raw
 
 
 def _format_valid_mac(value: object) -> str | None:
@@ -472,6 +504,8 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         self._global_sys_config: FirewallaApcGlobalConfig | None = None
         self._topology_tree: tuple[dict[str, Any], ...] = ()
         self._missing_topology_polls: int = 0
+        self._wired_attachments_by_mac: dict[str, FirewallaWiredAttachment] = {}
+        self._switch_uplinks_by_asset_id: dict[str, FirewallaSwitchUplink] = {}
 
     def handle_refresh(self, payload: Mapping[str, object]) -> None:
         """Store the latest raw init payload for wireless reads."""
@@ -493,10 +527,131 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         for ap in self._access_points:
             ap.client_count = client_counts.get(ap.asset_id)
         self._global_sys_config = self._parse_global_sys_config()
+        (
+            self._wired_attachments_by_mac,
+            self._switch_uplinks_by_asset_id,
+        ) = self._parse_wired_topology()
 
     def get_topology_tree(self) -> tuple[Mapping[str, object], ...]:
         """Return the current or retained switchTopology.info.tree roots."""
         return self._topology_tree
+
+    def get_wired_attachment(self, mac: str) -> FirewallaWiredAttachment | None:
+        """Return the wired switch attachment for one host MAC, if any."""
+        normalized_mac = dr.format_mac(mac)
+        if not normalized_mac:
+            return None
+        return self._wired_attachments_by_mac.get(normalized_mac)
+
+    def get_wired_attachments(self) -> tuple[FirewallaWiredAttachment, ...]:
+        """Return all parsed wired switch attachments."""
+        return tuple(self._wired_attachments_by_mac.values())
+
+    def get_switch_uplink(self, asset_id: str) -> FirewallaSwitchUplink | None:
+        """Return the parsed uplink and upstream parent for one switch asset."""
+        return self._switch_uplinks_by_asset_id.get(asset_id)
+
+    def _resolve_node_name(
+        self, node: Mapping[str, Any], mac: str | None
+    ) -> str | None:
+        """Prefer the configured apc.assets name for a node, else its tree name."""
+        if mac is not None:
+            asset_id = self._resolve_ap_asset_id(mac)
+            if asset_id is not None:
+                asset = self.get_access_point(asset_id)
+                if (
+                    asset is not None
+                    and (asset_name := _as_str(asset.name)) is not None
+                ):
+                    return asset_name
+        return _as_str(node.get(_RAW_NAME_KEY))
+
+    def _parse_wired_topology(
+        self,
+    ) -> tuple[dict[str, FirewallaWiredAttachment], dict[str, FirewallaSwitchUplink]]:
+        """Parse wired host attachments and switch uplinks from the retained tree."""
+        if not self._topology_tree:
+            return {}, {}
+
+        attachments: dict[str, FirewallaWiredAttachment] = {}
+        uplinks: dict[str, FirewallaSwitchUplink] = {}
+
+        def walk(node: object, parent: Mapping[str, Any] | None) -> None:
+            if not isinstance(node, dict):
+                return
+
+            node_type = _as_str(node.get(_RAW_TYPE_KEY))
+            if node_type == _RAW_SWITCH_TYPE_KEY:
+                switch_mac = _format_valid_mac(node.get(_RAW_MAC_KEY))
+                if switch_mac is not None:
+                    asset_id = self._resolve_ap_asset_id(switch_mac)
+                    if asset_id is not None and self.is_switch(asset_id):
+                        upstream_type: str | None = None
+                        upstream_mac: str | None = None
+                        upstream_name: str | None = None
+                        if parent is not None:
+                            upstream_type = _as_str(parent.get(_RAW_TYPE_KEY))
+                            upstream_mac = _format_valid_mac(parent.get(_RAW_MAC_KEY))
+                            upstream_name = self._resolve_node_name(
+                                parent, upstream_mac
+                            )
+                        uplinks.setdefault(
+                            asset_id,
+                            FirewallaSwitchUplink(
+                                asset_id=asset_id,
+                                switch_mac=switch_mac,
+                                uplink_port=normalize_topology_port(
+                                    node.get(_RAW_CHILD_PORT_KEY)
+                                ),
+                                upstream_type=upstream_type,
+                                upstream_mac=upstream_mac,
+                                upstream_name=upstream_name,
+                                upstream_port=normalize_topology_port(
+                                    node.get(_RAW_PARENT_PORT_KEY)
+                                ),
+                            ),
+                        )
+            elif (
+                node_type == _RAW_DEVICE_TYPE_KEY
+                and parent is not None
+                and _as_str(parent.get(_RAW_TYPE_KEY)) == _RAW_SWITCH_TYPE_KEY
+                and _as_str(node.get(_RAW_CONNECTION_TYPE_KEY))
+                == _RAW_WIRED_CONNECTION_TYPE
+            ):
+                host_mac = _format_valid_mac(node.get(_RAW_MAC_KEY))
+                switch_mac = _format_valid_mac(parent.get(_RAW_MAC_KEY))
+                switch_child_port_raw = _raw_port_str(parent.get(_RAW_CHILD_PORT_KEY))
+                host_parent_port_raw = _raw_port_str(node.get(_RAW_PARENT_PORT_KEY))
+                is_uplink_host = (
+                    switch_child_port_raw is not None
+                    and host_parent_port_raw == switch_child_port_raw
+                )
+                if (
+                    host_mac is not None
+                    and switch_mac is not None
+                    and not is_uplink_host
+                ):
+                    attachments.setdefault(
+                        host_mac,
+                        FirewallaWiredAttachment(
+                            host_mac=host_mac,
+                            switch_mac=switch_mac,
+                            switch_asset_id=self._resolve_ap_asset_id(switch_mac),
+                            switch_name=self._resolve_node_name(parent, switch_mac),
+                            switch_port=normalize_topology_port(
+                                node.get(_RAW_PARENT_PORT_KEY)
+                            ),
+                        ),
+                    )
+
+            raw_children = node.get(_RAW_CHILDREN_KEY)
+            if isinstance(raw_children, list):
+                for child in raw_children:
+                    walk(child, node)
+
+        for root in self._topology_tree:
+            walk(root, None)
+        return attachments, uplinks
 
     @staticmethod
     def _extract_topology_tree(

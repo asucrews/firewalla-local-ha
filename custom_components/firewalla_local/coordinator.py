@@ -28,12 +28,14 @@ from .const import (
     CONF_WATCHED_DEVICES,
     CONF_WATCHED_USERS,
     CONF_WIFI_CLIENT_TRACKERS,
+    CONF_WIRED_CLIENT_TRACKERS,
     DEFAULT_ENABLE_NETWORK_ENTITIES,
     DEFAULT_ENABLE_SSID_ENTITIES,
     DEFAULT_LLM_TOOL_MODE,
     DEFAULT_UPDATE_INTERVAL,
     DEFAULT_UPDATE_INTERVAL_MINUTES,
     DEFAULT_WIFI_CLIENT_TRACKERS,
+    DEFAULT_WIRED_CLIENT_TRACKERS,
     DOMAIN,
     LLM_TOOL_MODES,
     LOGGER,
@@ -122,6 +124,12 @@ def get_enabled_wifi_client_trackers(options: Mapping[str, object]) -> bool:
     """Return whether automatic Wi-Fi client device trackers should be created."""
     raw_value = options.get(CONF_WIFI_CLIENT_TRACKERS, DEFAULT_WIFI_CLIENT_TRACKERS)
     return raw_value if isinstance(raw_value, bool) else DEFAULT_WIFI_CLIENT_TRACKERS
+
+
+def get_enabled_wired_client_trackers(options: Mapping[str, object]) -> bool:
+    """Return whether automatic wired client device trackers should be created."""
+    raw_value = options.get(CONF_WIRED_CLIENT_TRACKERS, DEFAULT_WIRED_CLIENT_TRACKERS)
+    return raw_value if isinstance(raw_value, bool) else DEFAULT_WIRED_CLIENT_TRACKERS
 
 
 def get_llm_tool_mode(options: Mapping[str, object]) -> str:
@@ -220,6 +228,9 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
         )
         self._enable_ssid_entities = get_enabled_ssid_entities(config_entry.options)
         self._wifi_client_trackers = get_enabled_wifi_client_trackers(
+            config_entry.options
+        )
+        self._wired_client_trackers = get_enabled_wired_client_trackers(
             config_entry.options
         )
         self._llm_tool_mode = get_llm_tool_mode(config_entry.options)
@@ -337,6 +348,8 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
         enable_ssid_entities = get_enabled_ssid_entities(entry.options)
         current_wifi_client_trackers = self._wifi_client_trackers
         wifi_client_trackers = get_enabled_wifi_client_trackers(entry.options)
+        current_wired_client_trackers = self._wired_client_trackers
+        wired_client_trackers = get_enabled_wired_client_trackers(entry.options)
         # The LLM tool mode changes which tools are registered, so a change must
         # reload the entry to re-register the API.
         current_llm_tool_mode = self._llm_tool_mode
@@ -349,6 +362,7 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
             and current_enable_network_entities == enable_network_entities
             and current_enable_ssid_entities == enable_ssid_entities
             and current_wifi_client_trackers == wifi_client_trackers
+            and current_wired_client_trackers == wired_client_trackers
             and current_llm_tool_mode == llm_tool_mode
         ):
             self.async_update_listeners()
@@ -357,6 +371,7 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
         self._enable_network_entities = enable_network_entities
         self._enable_ssid_entities = enable_ssid_entities
         self._wifi_client_trackers = wifi_client_trackers
+        self._wired_client_trackers = wired_client_trackers
         self._llm_tool_mode = llm_tool_mode
         await hass.config_entries.async_reload(entry.entry_id)
 

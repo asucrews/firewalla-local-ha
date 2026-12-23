@@ -78,6 +78,11 @@ from .const import (
     ATTR_SWITCH_MODEL,
     ATTR_SWITCH_NAME,
     ATTR_SWITCH_PORTS,
+    ATTR_SWITCH_UPLINK_PORT,
+    ATTR_SWITCH_UPSTREAM_MAC,
+    ATTR_SWITCH_UPSTREAM_NAME,
+    ATTR_SWITCH_UPSTREAM_PORT,
+    ATTR_SWITCH_UPSTREAM_TYPE,
     ATTR_SYSTEM_AUTO_UPGRADE,
     ATTR_SYSTEM_BLUETOOTH_MAC,
     ATTR_SYSTEM_BOOT_COMPLETE,
@@ -710,6 +715,19 @@ class FirewallaAccessPointStatusBinarySensor(_FirewallaAccessPointBinarySensor):
                         if port_setting.lan_uid is not None
                         else None
                     )
+            if (
+                uplink := self.wireless_manager.get_switch_uplink(self._asset_id)
+            ) is not None:
+                if uplink.uplink_port is not None:
+                    attributes[ATTR_SWITCH_UPLINK_PORT] = uplink.uplink_port
+                if uplink.upstream_type is not None:
+                    attributes[ATTR_SWITCH_UPSTREAM_TYPE] = uplink.upstream_type
+                if uplink.upstream_mac is not None:
+                    attributes[ATTR_SWITCH_UPSTREAM_MAC] = uplink.upstream_mac
+                if uplink.upstream_name is not None:
+                    attributes[ATTR_SWITCH_UPSTREAM_NAME] = uplink.upstream_name
+                if uplink.upstream_port is not None:
+                    attributes[ATTR_SWITCH_UPSTREAM_PORT] = uplink.upstream_port
             return attributes
         ap_status = self._ap_status
         return {
