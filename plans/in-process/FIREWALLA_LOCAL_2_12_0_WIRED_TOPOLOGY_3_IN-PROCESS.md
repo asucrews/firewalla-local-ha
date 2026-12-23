@@ -564,3 +564,10 @@ Checked D1–D13, U1–U4, and T3–T5 against the 2.11.1 payload facts:
 
 6. **Unverified items from capture summary:**
    - Offline host presence in `switchTopology`, AP client count equality (`staInfo` vs tree), `switch.mac` vs `apc.assets` equality, and poll duration / byte size delta were not recorded in the capture summary (check `V3`/`V4` logs or live entities when testing).
+- CP3 (86ef589, a35fbd2, e6ca18c): pre-review (Sonnet) PASS; review by Opus (Codex out of credits) **APPROVE**, 2026-12-23. Checks: ruff/format/mypy clean; pytest 847 (fw-venv), 1007 + 1 skipped (fw-venv-314). Deviations (a)–(c) accepted. Non-blocking follow-ups:
+  1. `device_tracker.py` wired-presence branch and `_is_wired_auto` are not gated on `wired_enabled`: with only Wi-Fi on, an unpicked Wi-Fi auto tracker whose MAC moved to a switch port shows host presence + `switch_*` attrs instead of `not_home`.
+  2. After restart (both options on), a wired auto tracker whose host left the tree shows `not_home` until it reappears (`_is_wired_auto` starts False); transient.
+  3. Free text in `errors` strings passes redaction (MAC/IPv4 patterns only).
+  4. `systemStatus.deviceName` is on the allowlist; drop it if firmware ever writes a user name there.
+  5. USER_GUIDE "no extra tracked-client devices" wording could be clearer.
+  6. Tracker publishes `switch_name` when None (upstream_* omit None).
