@@ -141,3 +141,9 @@ same way as the existing AP7 live entities.
 - T4 (implementer): version 2.13.0 (`manifest.json`, `pyproject.toml`),
   USER_GUIDE per-switch section (new entities, SNMP counters note, D6
   attributes incl. the `poe_budget_util` deviation), this log.
+- CP1 review verdict: APPROVED with one doc fix (T4a): retention wording
+  corrected to kept-through-2/dropped-on-3rd, plus per-switch drop note.
+- Follow-ups (not in this branch): (1) CPU % returns None when two polls have
+  identical cpuUtil counters (delta 0) — keep the previous value instead
+  (`wireless_manager.py` ~1394); (2) `get_switches_live()` unused; (3)
+  USER_GUIDE ~1040 topology retention wording has the same off-by-one.

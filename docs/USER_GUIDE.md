@@ -1065,9 +1065,10 @@ when available (omitted when the switch has no live data):
   `systemStatus.firmwareVersion` (`firmware_version` itself keeps its configured
   `ver` source)
 
-Live switch entities and attributes disappear (become unavailable or are
-omitted) after 2 consecutive missing/malformed `/status/switch` polls, so they
-never show stale values.
+Live switch data is kept through up to 2 consecutive missing or malformed
+`/status/switch` polls and dropped on the 3rd, when the entities become
+unavailable and the attributes are omitted. A switch missing from an otherwise
+valid response becomes unavailable at once.
 
 ## Watched-host monitoring
 
