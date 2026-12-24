@@ -53,6 +53,16 @@ D5. **No #10 change.** Utilization meaning stays open; the capture is evidence o
 D6. **Version 2.12.2** (patch: diagnostics only) in `manifest.json` and `pyproject.toml`. Release notes in
     the GitHub release body. USER_GUIDE: one line in the diagnostics section saying the download also
     fetches these four Wi-Fi status sources, redacted, and takes up to 15 s longer.
+D7. **One download must be enough (planner amendment after CP1 report).** Two parts are guesses that can
+    only be confirmed live: the ops-only request form and the group id location (`networkConfig.apc.groups`).
+    - Request fallback: if the ops-only request succeeds but none of the four result keys is present, send
+      one full `init` with the same `fwapcOps` (the runtime request's fields plus these ops) and keep only the
+      four keys; `request` then reads `"init-fallback"`. Still one diagnostics call, total time bounded by
+      2 x 15 s.
+    - Group id discovery aid: add `apc_key_paths` to `wifi_capture`: the sorted list of key paths (names only,
+      no values, depth <= 3, MAC-shaped keys tokenized) under the last init payload's `networkConfig.apc`, so the
+      real group field can be found from the same download if the guess is wrong.
+    - Tests for both.
 
 ## Allowed visible changes
 
@@ -127,3 +137,12 @@ V3. Live, after install: the user downloads diagnostics twice, 1–2 minutes apa
   an error); (3) AP uids filtered through the manager's `is_access_point`
   (model `fwap*` or live data), so a real AP with neither is silently
   skipped — conservative, matches the entity-creation rule.
+- 2026-12-24: planner added D7 (init fallback + apc key paths) after the CP1 report, before pre-review.
+- 2026-12-24: implementer did D7 in one commit (see below), re-ran V1 on both
+  venvs (ruff, format, mypy clean). The client returns `(result, request_form)`;
+  an ops-only answer with none of the capture keys triggers one full init
+  (runtime fields + same ops, only the four keys kept, `request` reads
+  `"init-fallback"`); a partial ops-only answer never falls back. Diagnostics
+  adds `apc_key_paths` (sorted, names only, depth <= 3, MAC segments tokenized
+  with the dump registry). USER_GUIDE now says up to 30 s. Time bound holds:
+  still one diagnostics call, at most two 15 s inits.

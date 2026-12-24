@@ -1240,3 +1240,40 @@ def test_redact_wifi_capture_shares_mac_tokens_with_init_payload() -> None:
     # A MAC used as a dict key tokenizes to the same token; opaque uid keys
     # are kept as-is.
     assert list(wifi["apLiveStats"]) == [host_token]
+
+
+def test_apc_key_paths_names_only_depth_capped_mac_tokenized() -> None:
+    """Test apc key paths carry names only, cap depth, and tokenize MACs."""
+    from custom_components.firewalla_local.helpers import init_payload_redaction
+
+    context = init_payload_redaction._RedactionContext()
+    apc = {
+        "assets": {
+            "02:00:00:00:00:01": {
+                "sysConfig": {"name": "Lab AP", "channel": {"2g": "1"}},
+                "model": "fwap-D",
+            }
+        },
+        "profile": {"uuid-1": {"ssid": "MyHomeWiFi"}},
+        "groups": {},
+    }
+
+    paths = init_payload_redaction.apc_key_paths(apc, context=context)
+    serialized = json.dumps(paths)
+
+    assert paths == sorted(paths)
+    # Names only: key names are listed, but no value anywhere.
+    for leaked in ("Lab AP", "MyHomeWiFi", "fwap-D"):
+        assert leaked not in serialized
+    assert "profile.uuid-1" in paths
+    # The MAC segment is a token, and depth stops at three segments.
+    assert "assets.**REDACTED_MAC_1**.model" in paths
+    assert "assets.**REDACTED_MAC_1**.sysConfig" in paths
+    assert "profile.uuid-1.ssid" in paths
+    assert not [path for path in paths if len(path.split(".")) > 3]
+    # The token matches the same MAC redacted anywhere else in the dump.
+    init = init_payload_redaction.redact_runtime_init_payload(
+        {"hosts": [{"mac": "02:00:00:00:00:01"}]},
+        context=context,
+    )
+    assert init["hosts"][0]["mac"] == "**REDACTED_MAC_1**"

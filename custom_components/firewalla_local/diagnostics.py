@@ -23,6 +23,7 @@ from .const import (
 from .coordinator import FirewallaConfigEntry
 from .helpers.init_payload_redaction import (
     _RedactionContext,
+    apc_key_paths,
     redact_runtime_init_payload,
     redact_wifi_capture,
 )
@@ -47,9 +48,8 @@ TO_REDACT_OPTIONS: Final = TO_REDACT | {
 
 
 # The diagnostics download carries only these four FWAPC Wi-Fi status sources,
-# fetched with one init that holds just their ops (D1). The label records which
-# request form produced the capture, so V3 can tell them apart.
-_WIFI_CAPTURE_REQUEST_FORM: Final = "fwapcOps-only"
+# fetched with one init that holds just their ops (D1, D7). The request label
+# records which form produced the capture, so V3 can tell them apart.
 
 
 def _wifi_capture_ap_uids(coordinator: object) -> tuple[str, ...]:
@@ -102,10 +102,9 @@ async def _async_wifi_capture_section(
     (D1), so a slow or refusing FWAPC service cannot break the download.
     """
     try:
-        group_ids = _wifi_capture_group_ids(
-            getattr(coordinator, "last_init_payload", None)
-        )
-        raw = await client.async_get_wifi_capture_payload(
+        last_init_payload = getattr(coordinator, "last_init_payload", None)
+        group_ids = _wifi_capture_group_ids(last_init_payload)
+        raw, request_form = await client.async_get_wifi_capture_payload(
             ap_uids=_wifi_capture_ap_uids(coordinator),
             group_ids=group_ids,
         )
@@ -116,11 +115,20 @@ async def _async_wifi_capture_section(
             # The time contract needs both forms: ISO to read, epoch to compute.
             "fetched_at": fetched.isoformat(),
             "fetched_at_timestamp": fetched.timestamp(),
-            "request": _WIFI_CAPTURE_REQUEST_FORM,
+            "request": request_form,
             **redacted,
         }
         if not group_ids:
             section["apGroupStatus"] = {"skipped": "no group ids"}
+        # Group id discovery aid (D7): key names only, so the real group field
+        # can be found from this same download if the apc.groups guess is wrong.
+        network_config = (
+            last_init_payload.get("networkConfig")
+            if isinstance(last_init_payload, dict)
+            else None
+        )
+        apc = network_config.get("apc") if isinstance(network_config, dict) else None
+        section["apc_key_paths"] = apc_key_paths(apc, context=context)
         return section
     except Exception as err:  # diagnostics must never fail because of the capture
         return {"error": type(err).__name__}

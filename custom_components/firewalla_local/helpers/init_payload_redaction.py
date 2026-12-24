@@ -274,6 +274,37 @@ def redact_wifi_capture(
     }
 
 
+def apc_key_paths(
+    apc: object,
+    *,
+    context: _RedactionContext | None = None,
+) -> list[str]:
+    """List key paths (names only, depth <= 3) under ``networkConfig.apc``.
+
+    A discovery aid for the diagnostics wifi capture: no value is ever
+    included, and MAC-shaped segments are tokenized with the dump's registry
+    so asset ids cannot be read back. Anything that is not a mapping holds
+    no paths.
+    """
+    if context is None:
+        context = _RedactionContext()
+    paths: set[str] = set()
+
+    def _walk(node: object, prefix: tuple[str, ...]) -> None:
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            if not isinstance(key, str) or not key:
+                continue
+            path = (*prefix, _redact_key(key, context))
+            paths.add(".".join(path))
+            if len(path) < 3 and isinstance(value, dict):
+                _walk(value, path)
+
+    _walk(apc, ())
+    return sorted(paths)
+
+
 def _redact_firmware_info(value: Any, context: _RedactionContext) -> Any:
     """Redact switchInfo.firmwareInfo partitions while keeping version/size/times."""
     if value is None:

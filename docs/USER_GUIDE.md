@@ -2194,7 +2194,7 @@ If the entry loads successfully, you can also download integration diagnostics.
 Diagnostics are useful for existing entries, but they do not replace the log
 capture for a first-time pairing failure. The download also fetches the four
 FWAPC Wi-Fi status sources (per-AP live stats, SSID status, station status,
-per-group status), redacted, and can take up to 15 s longer.
+per-group status), redacted, and can take up to 30 s longer.
 
 ### What to capture for support
 

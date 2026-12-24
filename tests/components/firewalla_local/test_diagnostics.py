@@ -8,6 +8,7 @@ import types
 import typing
 from types import SimpleNamespace
 from typing import Any, Final, cast
+from unittest.mock import AsyncMock
 
 from homeassistant.core import HomeAssistant
 
@@ -668,15 +669,15 @@ def _wifi_coordinator(
     group_ids: tuple[str, ...] = (),
 ) -> SimpleNamespace:
     """Return a coordinator namespace with a faked client and manager."""
-    from unittest.mock import AsyncMock
-
     if capture_error is not None:
         client = SimpleNamespace(
             async_get_wifi_capture_payload=AsyncMock(side_effect=capture_error)
         )
     else:
         client = SimpleNamespace(
-            async_get_wifi_capture_payload=AsyncMock(return_value=capture_result)
+            async_get_wifi_capture_payload=AsyncMock(
+                return_value=(capture_result, "fwapcOps-only")
+            )
         )
     access_points = tuple(
         SimpleNamespace(asset_id=asset_id)
@@ -805,3 +806,48 @@ async def test_diagnostics_wifi_capture_with_group_ids_keeps_group_map(
     section = cast(dict[str, Any], diagnostics["wifi_capture"])
     # Default deny (D4): the enum value survives, the opaque uid does not.
     assert section["apGroupStatus"] == {"g1": {"band": "5g", "aps": ["**REDACTED**"]}}
+
+
+async def test_diagnostics_wifi_capture_lists_apc_key_paths_and_form(
+    hass: HomeAssistant,
+) -> None:
+    """Test the section carries key paths and the client's request form."""
+    coordinator = _wifi_coordinator(
+        capture_result={
+            "apLiveStats": {},
+            "ssidStatus": None,
+            "stationStatus": None,
+            "apGroupStatus": {},
+        }
+    )
+    coordinator.last_init_payload["networkConfig"]["apc"] = {
+        "assets": {
+            "02:00:00:00:00:01": {"sysConfig": {"name": "Lab AP"}},
+        },
+        "groups": {},
+    }
+    coordinator.client.async_get_wifi_capture_payload = AsyncMock(
+        return_value=(
+            {
+                "apLiveStats": {},
+                "ssidStatus": None,
+                "stationStatus": None,
+                "apGroupStatus": {},
+            },
+            "init-fallback",
+        )
+    )
+    diagnostics = await async_get_config_entry_diagnostics(
+        hass, _wifi_entry(coordinator)
+    )
+
+    section = cast(dict[str, Any], diagnostics["wifi_capture"])
+    # The client's form flows through untouched, so V3 can tell them apart.
+    assert section["request"] == "init-fallback"
+    key_paths = cast(list[str], section["apc_key_paths"])
+    assert key_paths == sorted(key_paths)
+    serialized = json.dumps(section["apc_key_paths"])
+    # Names only, MAC segments tokenized: no household value survives.
+    assert "Lab AP" not in serialized
+    assert "02:00:00:00:00:01" not in serialized
+    assert "assets.**REDACTED_MAC_1**.sysConfig" in key_paths
