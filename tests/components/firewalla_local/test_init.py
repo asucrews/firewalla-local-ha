@@ -1517,6 +1517,156 @@ async def test_coordinator_logs_unavailability_once_and_recovery(
     assert len(recovery_messages) == 1
 
 
+async def _setup_entry_for_reconcile_tests(hass: HomeAssistant) -> MockConfigEntry:
+    """Set up one loaded entry with a mocked runtime payload."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Firewalla (192.168.200.1)",
+        data={
+            CONF_LICENSE: "license-123",
+            CONF_HOST: "192.168.200.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=_mock_runtime_payload()),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_mock_snapshot(),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    return entry
+
+
+async def test_coordinator_contained_ap_reconcile_error_warns_once(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test D1: a failing per-poll AP reconcile keeps the refresh and warns once."""
+    entry = await _setup_entry_for_reconcile_tests(hass)
+    runtime_data = entry.runtime_data
+    caplog.set_level(logging.WARNING, logger="custom_components.firewalla_local.const")
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=_mock_runtime_payload()),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_mock_snapshot(),
+        ),
+        patch.object(
+            runtime_data.integration_manager,
+            "async_reconcile_ap_devices",
+            side_effect=RuntimeError("registry boom"),
+        ),
+    ):
+        await runtime_data.coordinator.async_refresh()
+        assert runtime_data.coordinator.last_update_success is True
+        assert runtime_data.coordinator.data is not None
+        await runtime_data.coordinator.async_refresh()
+        assert runtime_data.coordinator.last_update_success is True
+        assert runtime_data.coordinator.data is not None
+
+    warnings = [
+        record
+        for record in caplog.records
+        if "reconciling Firewalla devices" in record.message
+    ]
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+    assert warnings[0].exc_info is not None
+
+    # A successful reconcile resets the flag, so the next fault warns again.
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=_mock_runtime_payload()),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_mock_snapshot(),
+        ),
+    ):
+        await runtime_data.coordinator.async_refresh()
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=_mock_runtime_payload()),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_mock_snapshot(),
+        ),
+        patch.object(
+            runtime_data.integration_manager,
+            "async_reconcile_ap_devices",
+            side_effect=RuntimeError("registry boom again"),
+        ),
+    ):
+        await runtime_data.coordinator.async_refresh()
+        assert runtime_data.coordinator.last_update_success is True
+
+    warnings = [
+        record
+        for record in caplog.records
+        if "reconciling Firewalla devices" in record.message
+    ]
+    assert len(warnings) == 2
+
+
+async def test_coordinator_contained_primary_macs_reconcile_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test D1: the no-wireless-manager reconcile path is contained too."""
+    entry = await _setup_entry_for_reconcile_tests(hass)
+    runtime_data = entry.runtime_data
+    caplog.set_level(logging.WARNING, logger="custom_components.firewalla_local.const")
+
+    wireless_manager = runtime_data.coordinator.wireless_manager
+    runtime_data.coordinator.wireless_manager = None
+    try:
+        with (
+            patch(
+                "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+                new=AsyncMock(return_value=_mock_runtime_payload()),
+            ),
+            patch(
+                "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+                return_value=_mock_snapshot(),
+            ),
+            patch.object(
+                runtime_data.integration_manager,
+                "async_reconcile_primary_device_macs",
+                side_effect=RuntimeError("registry boom"),
+            ),
+        ):
+            await runtime_data.coordinator.async_refresh()
+            assert runtime_data.coordinator.last_update_success is True
+            assert runtime_data.coordinator.data is not None
+    finally:
+        runtime_data.coordinator.wireless_manager = wireless_manager
+
+    warnings = [
+        record
+        for record in caplog.records
+        if "reconciling Firewalla devices" in record.message
+    ]
+    assert len(warnings) == 1
+
+
 async def test_get_runtime_inventory_service_returns_markdown(
     hass: HomeAssistant,
 ) -> None:

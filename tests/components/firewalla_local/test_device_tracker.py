@@ -1995,6 +1995,98 @@ def test_device_registry_helpers_feature_detection_both_models(
     )
 
 
+def test_device_registry_helpers_entry_filtered_lookup_2026_8(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify D2: the 2026.8-2026.9 entry-filtered lookup path per entry.
+
+    Core 2026.8 added ``async_get_device_by_identifier`` /
+    ``async_get_device_by_connection`` (entry-filtered) while the device model
+    stayed multi-entry until 2026.10. A fake registry with the 2026.8 method
+    signatures and the pre-2026.10 device model must return the device for the
+    right entry and None for another entry's device.
+    """
+    from custom_components.firewalla_local.helpers import (
+        device_registry as dr_helpers,
+    )
+
+    # Pre-2026.10 device model: DeviceEntry has no ``config_entry_id``.
+    monkeypatch.setattr(
+        dr_helpers.dr,
+        "DeviceEntry",
+        type("MultiEntryDevice", (), {"config_entries": set()}),
+    )
+
+    identifier = (DOMAIN, "license-123_tracked_client_02:00:00:00:aa:01")
+    connection = (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:aa:01")
+    own_device = SimpleNamespace(
+        id="dev-own",
+        identifiers={identifier},
+        connections={connection},
+        config_entries={"entry-1"},
+    )
+    other_device = SimpleNamespace(
+        id="dev-other",
+        identifiers={identifier},
+        connections={connection},
+        config_entries={"entry-9"},
+    )
+
+    class _EntryFilteredRegistry:
+        """Fake 2026.8 registry: new methods filter by value and entry."""
+
+        def __init__(self, devices: list[SimpleNamespace]) -> None:
+            self._devices = devices
+
+        def async_get_device_by_identifier(
+            self, wanted: tuple[str, str], config_entry_id: str
+        ) -> SimpleNamespace | None:
+            """Return the device with ``wanted`` owned by ``config_entry_id``."""
+            for device in self._devices:
+                if (
+                    wanted in device.identifiers
+                    and config_entry_id in device.config_entries
+                ):
+                    return device
+            return None
+
+        def async_get_device_by_connection(
+            self, wanted: tuple[str, str], config_entry_id: str
+        ) -> SimpleNamespace | None:
+            """Return the device with ``wanted`` owned by ``config_entry_id``."""
+            for device in self._devices:
+                if (
+                    wanted in device.connections
+                    and config_entry_id in device.config_entries
+                ):
+                    return device
+            return None
+
+    both_entries = _EntryFilteredRegistry([own_device, other_device])
+    assert (
+        async_get_entry_device(both_entries, identifier, "entry-1")  # type: ignore[arg-type]
+        is own_device
+    )
+    assert (
+        async_get_entry_device(both_entries, identifier, "entry-9")  # type: ignore[arg-type]
+        is other_device
+    )
+    assert (
+        async_get_entry_device_by_connection(both_entries, connection, "entry-1")  # type: ignore[arg-type]
+        is own_device
+    )
+    # Another entry's device is invisible to this entry: with only the
+    # foreign device present, the lookup returns None.
+    assert (
+        async_get_entry_device_by_connection(
+            _EntryFilteredRegistry([other_device]),  # type: ignore[arg-type]
+            connection,
+            "entry-1",
+        )
+        is None
+    )
+
+
 async def test_auto_tracker_empty_inventory_keeps_trackers_and_option_off_removes(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
