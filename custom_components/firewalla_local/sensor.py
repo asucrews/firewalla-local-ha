@@ -107,6 +107,9 @@ from .const import (
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_RX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_BAND_TX_BYTES,
     TRANS_KEY_ENTITY_SENSOR_SSID_CLIENTS,
+    TRANS_KEY_ENTITY_SENSOR_SWITCH_CPU_USAGE,
+    TRANS_KEY_ENTITY_SENSOR_SWITCH_FREE_MEMORY,
+    TRANS_KEY_ENTITY_SENSOR_SWITCH_PORT_SPEED,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_CPU_USAGE,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_DISK_USAGE,
     TRANS_KEY_ENTITY_SENSOR_SYSTEM_FAN_SPEED,
@@ -153,6 +156,9 @@ from .const import (
     TRANS_KEY_PURPOSE_SPEED_TEST,
     TRANS_KEY_PURPOSE_SSID_CLIENTS,
     TRANS_KEY_PURPOSE_SSID_TRAFFIC,
+    TRANS_KEY_PURPOSE_SWITCH_CPU_USAGE,
+    TRANS_KEY_PURPOSE_SWITCH_FREE_MEMORY,
+    TRANS_KEY_PURPOSE_SWITCH_PORT_SPEED,
     TRANS_KEY_PURPOSE_SYSTEM_CPU_USAGE,
     TRANS_KEY_PURPOSE_SYSTEM_DISK_USAGE,
     TRANS_KEY_PURPOSE_SYSTEM_FAN_SPEED,
@@ -180,6 +186,8 @@ from .managers.wireless_manager import (
     FirewallaAccessPointLive,
     FirewallaAccessPointPortLive,
     FirewallaSsidProfile,
+    FirewallaSwitchLive,
+    FirewallaSwitchPortLive,
 )
 from .models import (
     FirewallaInternetQualitySample,
@@ -259,6 +267,8 @@ async def async_setup_entry(
     added_aps: set[str] = set()
     added_ap_bands: set[tuple[str, str]] = set()
     added_ap_ports: set[tuple[str, str]] = set()
+    added_switches: set[str] = set()
+    added_switch_ports: set[tuple[str, str]] = set()
 
     def _collect_new_disk_mount_sensors() -> list[SensorEntity]:
         new_entities: list[SensorEntity] = []
@@ -349,7 +359,33 @@ async def async_setup_entry(
                 )
         return new_entities
 
+    def _collect_new_switch_sensors() -> list[SensorEntity]:
+        new_entities: list[SensorEntity] = []
+        for ap in wireless_manager.get_access_points():
+            if not wireless_manager.is_switch(ap.asset_id):
+                continue
+            if (live := wireless_manager.get_switch_live(ap.asset_id)) is None:
+                continue
+            if ap.asset_id not in added_switches:
+                added_switches.add(ap.asset_id)
+                new_entities.extend(
+                    (
+                        FirewallaSwitchCpuUsageSensor(entry, ap.asset_id),
+                        FirewallaSwitchFreeMemorySensor(entry, ap.asset_id),
+                    )
+                )
+            for port_name in live.ports:
+                port_key = (ap.asset_id, port_name)
+                if port_key in added_switch_ports:
+                    continue
+                added_switch_ports.add(port_key)
+                new_entities.append(
+                    FirewallaSwitchPortSpeedSensor(entry, ap.asset_id, port_name)
+                )
+        return new_entities
+
     ap_entities = _collect_new_ap_sensors()
+    switch_entities = _collect_new_switch_sensors()
 
     ssid_entities: list[SensorEntity] = []
     if get_enabled_ssid_entities(entry.options):
@@ -401,6 +437,7 @@ async def async_setup_entry(
             *wan_usage_entities,
             *wan_data_plan_entities,
             *ap_entities,
+            *switch_entities,
             *ssid_entities,
             *[
                 FirewallaWatchedUserTodayUsageSensor(entry, user_id)
@@ -417,6 +454,7 @@ async def async_setup_entry(
             *_collect_new_disk_mount_sensors(),
             *_collect_new_system_port_sensors(),
             *_collect_new_ap_sensors(),
+            *_collect_new_switch_sensors(),
         ]
         if new_entities:
             async_add_entities(new_entities)
@@ -2143,6 +2181,181 @@ class FirewallaAccessPointPortReceivedSensor(_FirewallaAccessPointPortSensor):
         """Return received bytes for this AP Ethernet port."""
         port_live = self._port_live
         return port_live.rx_bytes if port_live is not None else None
+
+
+class _FirewallaSwitchSensor(FirewallaEntity, SensorEntity):
+    """Shared base for Firewalla switch sensors."""
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        asset_id: str,
+        *,
+        object_id_suffix: str,
+        translation_key: str,
+        purpose_key: str,
+    ) -> None:
+        """Initialize one switch sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._asset_id = asset_id
+        self._purpose_key = purpose_key
+        self._attr_translation_key = translation_key
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"switch_{asset_id}_{object_id_suffix}",
+            suffix=ENTITY_SUFFIX_SENSOR,
+        )
+
+    @property
+    def _ap(self) -> FirewallaAccessPoint | None:
+        """Return the configured switch view for this sensor."""
+        return self.wireless_manager.get_access_point(self._asset_id)
+
+    @property
+    def _switch_live(self) -> FirewallaSwitchLive | None:
+        """Return the live switch view for this sensor."""
+        return self.wireless_manager.get_switch_live(self._asset_id)
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return the switch device information for this sensor."""
+        ap = self._ap
+        return DeviceInfo(
+            identifiers={
+                self.integration_manager.build_ap_device_identifier(self._asset_id)
+            },
+            manufacturer=MANUFACTURER,
+            model=ap.model if ap is not None else None,
+            name=ap.name if ap is not None else None,
+            serial_number=self._asset_id,
+        )
+
+    @property
+    def available(self) -> bool:
+        """Return whether the switch is present in the runtime payload."""
+        return super().available and self._ap is not None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(self._purpose_key)
+
+
+class _FirewallaSwitchLiveSensor(_FirewallaSwitchSensor):
+    """Shared base for switch sensors that require live switch data."""
+
+    @property
+    def available(self) -> bool:
+        """Return whether the switch and its live data are present."""
+        return super().available and self._switch_live is not None
+
+
+class FirewallaSwitchCpuUsageSensor(_FirewallaSwitchLiveSensor):
+    """Expose CPU usage percentage for one Firewalla switch."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the switch CPU usage sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="cpu_usage",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SWITCH_CPU_USAGE,
+            purpose_key=TRANS_KEY_PURPOSE_SWITCH_CPU_USAGE,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the switch CPU usage percentage."""
+        live = self._switch_live
+        return live.cpu_percent if live is not None else None
+
+
+class FirewallaSwitchFreeMemorySensor(_FirewallaSwitchLiveSensor):
+    """Expose free memory percentage for one Firewalla switch."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize the switch free memory sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix="free_memory",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SWITCH_FREE_MEMORY,
+            purpose_key=TRANS_KEY_PURPOSE_SWITCH_FREE_MEMORY,
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the switch free memory percentage."""
+        live = self._switch_live
+        return live.free_memory_percent if live is not None else None
+
+
+class _FirewallaSwitchPortSensor(_FirewallaSwitchLiveSensor):
+    """Shared base for per-port Firewalla switch sensors."""
+
+    def __init__(
+        self,
+        entry: FirewallaConfigEntry,
+        asset_id: str,
+        port: str,
+        *,
+        metric: str,
+        translation_key: str,
+        purpose_key: str,
+    ) -> None:
+        """Initialize one switch Ethernet port sensor."""
+        self._port = port
+        super().__init__(
+            entry,
+            asset_id,
+            object_id_suffix=f"port_{port}_{metric}",
+            translation_key=translation_key,
+            purpose_key=purpose_key,
+        )
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_PORT: port}
+
+    @property
+    def _port_live(self) -> FirewallaSwitchPortLive | None:
+        """Return the current live port view for this switch port."""
+        live = self._switch_live
+        return live.ports.get(self._port) if live is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Return whether the switch, live data, and port are present."""
+        return super().available and self._port_live is not None
+
+
+class FirewallaSwitchPortSpeedSensor(_FirewallaSwitchPortSensor):
+    """Expose negotiated link speed in Mbit/s for one Firewalla switch port."""
+
+    _attr_device_class = SensorDeviceClass.DATA_RATE
+    _attr_native_unit_of_measurement = UnitOfDataRate.MEGABITS_PER_SECOND
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str, port: str) -> None:
+        """Initialize one switch Ethernet port speed sensor."""
+        super().__init__(
+            entry,
+            asset_id,
+            port,
+            metric="speed",
+            translation_key=TRANS_KEY_ENTITY_SENSOR_SWITCH_PORT_SPEED,
+            purpose_key=TRANS_KEY_PURPOSE_SWITCH_PORT_SPEED,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the port link speed in Mbit/s, or None when absent."""
+        port_live = self._port_live
+        return port_live.link_speed_mbps if port_live is not None else None
 
 
 class FirewallaAccessPointActiveConnectionsSensor(_FirewallaAccessPointLiveSensor):

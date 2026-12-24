@@ -1016,6 +1016,20 @@ Each switch device exposes:
   created for switches). Existing installs upgrading from 2.6.1 keep the same
   entity ID and unique ID while the display name updates from **AP Status** to
   **Switch Status**.
+- **Health** binary sensor — on when the switch reports any health state other
+  than `Healthy` (from live `/status/switch` data).
+- **CPU usage** sensor — switch CPU usage in percent, derived from the
+  `/status/switch` CPU counters (from live `/status/switch` data).
+- **Free memory** sensor — switch free memory in percent (from live
+  `/status/switch` data).
+- per-port **Port `<n>`** binary sensors — on when the port reports link up —
+  and **Port `<n>` speed** sensors with the negotiated link speed in Mbit/s
+  (`unknown` when the link is down or no speed is reported). All per-port
+  entities are enabled by default.
+
+Per-port byte, frame, error, and discard counters are left to SNMP, which
+already exposes per-port throughput, totals, errors, and discards for each
+switch; this integration does not duplicate those counters.
 
 The **Switch Status** attributes include:
 
@@ -1038,10 +1052,23 @@ The **Switch Status** attributes include:
   - `port_<n>_network` — resolved Firewalla network name for the port's
     `lanUid`, or `null` when unknown
 
-> Note: this phase exposes static switch identity, per-port VLAN
-> configuration, and `switchTopology` uplink/upstream placement (read-only).
-> Live switch telemetry from `/status/switch` is tracked separately in issue
-> #22.
+The **Switch Status** attributes also include live `/status/switch` telemetry
+when available (omitted when the switch has no live data):
+
+- `switch_health` — raw health string (for example `Healthy`)
+- `switch_uptime` — switch uptime in seconds
+- `switch_agent_version` — agent version reported alongside the switch record
+- `poe_budget_util` — raw PoE budget utilization value (unit unproven: it reads
+  a nonzero value while power draw is 0 W, so it is exposed as a raw attribute,
+  not a sensor)
+- `switch_live_firmware_version` — firmware version from live
+  `systemStatus.firmwareVersion` (`firmware_version` itself keeps its configured
+  `ver` source)
+
+Live switch data is kept through up to 2 consecutive missing or malformed
+`/status/switch` polls and dropped on the 3rd, when the entities become
+unavailable and the attributes are omitted. A switch missing from an otherwise
+valid response becomes unavailable at once.
 
 ## Watched-host monitoring
 
