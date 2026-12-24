@@ -119,7 +119,24 @@ V3. Live, after install: the user downloads diagnostics twice, 1–2 minutes apa
 
 ## Payload facts
 
-(Filled in after V3.)
+Captured 2026-12-24 from two live 2.12.2 diagnostics downloads about 48 minutes apart (one box, one AP7, two
+Firewalla switches). Both used `request: "fwapcOps-only"`, so the ops-only init form works; no fallback ran.
+Privacy scan of both files: only token strings plus `band`, `intf`, `phymode` enum values; no odd map keys;
+the only large numbers are epoch timestamps and byte rates.
+
+- `apLiveStats` (#18): one entry per AP uid, `{"info": {"ports": {}}, "errors": []}` in both samples. No per-radio
+  data, no utilization, nothing to compare with `channelUtilization` (#10 stays open).
+- `ssidStatus` (#19): `info` keyed by SSID profile uuid: `ssid`, `paused` (bool), `phy` (list of station MACs).
+  `paused` matches the existing SSID status binary sensors and the `phy` lengths match the existing per-SSID
+  Clients sensors exactly. Nothing new.
+- `stationStatus` (#20): `info` keyed by station MAC; each record has the same field set as `hosts[].staInfo`
+  (rates, rssi, snr, channel, band, intf, bssid, phymode, nss, idle, state, caps, assoc/disassoc times,
+  `connStats`, `assetUID`, `ts`). Station count equals the SSID `phy` total. Nothing beyond `staInfo`.
+- `apGroupStatus` (#21): no group ids. `networkConfig.apc` has only `assets`, `assets_template`,
+  `globalSysConfig` and `profile`; this box has no AP groups.
+
+Outcome (user decision 2026-12-24): no 2.13.0 entities. #18–#21 closed as not planned with these facts; the
+capture is removed in 2.12.3 so diagnostics downloads are fast again (#26 closes with it).
 
 ## Review log
 
@@ -180,3 +197,4 @@ V3. Live, after install: the user downloads diagnostics twice, 1–2 minutes apa
   `staInfo`/interface records and the no-init-payload case stay uncovered; V3
   scans numbers and keys in a live download for anything the rules missed.
 - 2026-12-24: pre-review round 1 (Sonnet): FIXES NEEDED (B1 non-MAC keys kept verbatim, B2 timeout not enforced). Planner added D8.
+- 2026-12-24: merged (PR #27), released 2.12.2, installed; V3 done (Payload facts). Plan completed.
