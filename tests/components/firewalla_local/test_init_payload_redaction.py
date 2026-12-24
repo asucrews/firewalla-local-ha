@@ -1096,3 +1096,272 @@ def test_redact_errors_strings_fully_redacted_d4() -> None:
         "switch poll failed for branch office",
     ):
         assert secret not in serialized
+
+
+def test_redact_wifi_capture_default_deny() -> None:
+    """Test the wifi capture keeps enums and numbers but no household data.
+
+    Fixture MACs come from the documentation range and IPs from TEST-NET-1,
+    so no real household value ever appears here.
+    """
+    from custom_components.firewalla_local.helpers.init_payload_redaction import (
+        redact_wifi_capture,
+    )
+
+    capture = {
+        "apLiveStats": {
+            "ap-uid-1": {
+                "ssid": "example-ssid",
+                "band": "5g",
+                "channel": 36,
+                "name": "Example Host",
+                "hostname": "example-host",
+                "ip": "192.0.2.5",
+                "ip6": "2001:0db8:0000:0000:0000:0000:0000:0001",
+                "mac": "02:00:00:00:00:01",
+                "notes": "x" * 33,
+                "online": True,
+                "rssi": -62,
+                "lastSeen": None,
+            }
+        },
+        "ssidStatus": {"ssids": [{"ssid": "example-ssid", "band": "6g"}]},
+        "stationStatus": {
+            "stations": [
+                {
+                    "mac": "02:00:00:00:00:02",
+                    "ip": "192.0.2.6",
+                    "hostname": "guest-device",
+                }
+            ]
+        },
+        "apGroupStatus": {"g1": {"state": "active", "serial": "ABC123"}},
+        "futureKey": {"anything": "goes"},
+    }
+
+    # Diagnostics passes the payload's asset uids, so the known AP uid is kept.
+    redacted = redact_wifi_capture(capture, asset_uids=frozenset({"ap-uid-1"}))
+    serialized = json.dumps(redacted)
+
+    for leaked in (
+        "example-ssid",
+        "Example Host",
+        "example-host",
+        "guest-device",
+        "192.0.2.5",
+        "192.0.2.6",
+        "2001:0db8:0000:0000:0000:0000:0000:0001",
+        "02:00:00:00:00:01",
+        "02:00:00:00:00:02",
+        "ABC123",
+        "x" * 33,
+        "goes",
+    ):
+        assert leaked not in serialized
+
+    ap = redacted["apLiveStats"]["ap-uid-1"]
+    # Enum values, numbers, bools and nulls survive; everything else does not.
+    assert ap["band"] == "5g"
+    assert ap["channel"] == 36
+    assert ap["online"] is True
+    assert ap["rssi"] == -62
+    assert ap["lastSeen"] is None
+    assert ap["mac"] == "**REDACTED_MAC_1**"
+    assert ap["ssid"] == "**REDACTED**"
+    # Lists keep their length.
+    assert len(redacted["ssidStatus"]["ssids"]) == 1
+    assert redacted["ssidStatus"]["ssids"][0]["band"] == "6g"
+    station = redacted["stationStatus"]["stations"][0]
+    assert station["mac"] == "**REDACTED_MAC_2**"
+    # Unknown top-level keys keep their name but lose their value.
+    assert redacted["futureKey"] == "**REDACTED**"
+
+
+def test_redact_wifi_capture_enum_boundary_and_charset() -> None:
+    """Test the enum allowlist keeps only short charset-bound values."""
+    from custom_components.firewalla_local.helpers.init_payload_redaction import (
+        redact_wifi_capture,
+    )
+
+    capture = {
+        "ssidStatus": {
+            "exactly32": "a" * 32,
+            "tooLong": "a" * 33,
+            "badChars": "a,b",
+        },
+        "stationStatus": {
+            "band": "5g",
+            "Band": "6g",
+            "ssid": "5g",
+        },
+    }
+
+    redacted = redact_wifi_capture(capture)
+    status = redacted["ssidStatus"]
+    # None of these keys is in the enum allowlist, so every value is denied.
+    assert status == {
+        "exactly32": "**REDACTED**",
+        "tooLong": "**REDACTED**",
+        "badChars": "**REDACTED**",
+    }
+    station = redacted["stationStatus"]
+    assert station["band"] == "5g"
+    assert station["Band"] == "6g"
+    assert station["ssid"] == "**REDACTED**"
+
+
+def test_redact_wifi_capture_shares_mac_tokens_with_init_payload() -> None:
+    """Test one dump registry ties capture tokens to the init payload tokens."""
+    from custom_components.firewalla_local.helpers import init_payload_redaction
+
+    context = init_payload_redaction._RedactionContext()
+    init = init_payload_redaction.redact_runtime_init_payload(
+        {"hosts": [{"mac": "02:00:00:00:00:01"}]},
+        context=context,
+    )
+    wifi = init_payload_redaction.redact_wifi_capture(
+        {
+            "stationStatus": {
+                "stations": [
+                    {"mac": "02:00:00:00:00:01"},
+                    {"mac": "02-00-00-00-00-01"},
+                ]
+            },
+            "apLiveStats": {"02:00:00:00:00:01": {"band": "5g"}},
+        },
+        context=context,
+    )
+
+    host_token = init["hosts"][0]["mac"]
+    stations = wifi["stationStatus"]["stations"]
+    # Colon and dash spellings of one MAC are the same token, and it equals
+    # the host record's token in the same dump.
+    assert stations[0]["mac"] == host_token
+    assert stations[1]["mac"] == host_token
+    # A MAC used as a dict key tokenizes to the same token; opaque uid keys
+    # are kept as-is.
+    assert list(wifi["apLiveStats"]) == [host_token]
+
+
+def test_apc_key_paths_names_only_depth_capped_mac_tokenized() -> None:
+    """Test key paths carry names only, cap depth, and follow the key rule."""
+    from custom_components.firewalla_local.helpers import init_payload_redaction
+
+    context = init_payload_redaction._RedactionContext()
+    apc = {
+        "assets": {
+            "02:00:00:00:00:01": {
+                "sysConfig": {"name": "Lab AP", "channel": {"2g": "1"}},
+                "model": "fwap-D",
+            },
+            "ap-uid-1": {"sysConfig": {}},
+        },
+        "profile": {"123e4567-e89b-12d3-a456-426614174000": {"ssid": "example-ssid"}},
+        "groups": {},
+    }
+
+    paths = init_payload_redaction.apc_key_paths(
+        apc, context=context, asset_uids=frozenset({"ap-uid-1"})
+    )
+    serialized = json.dumps(paths)
+
+    assert paths == sorted(paths)
+    # Names only: key names are listed, but no value anywhere.
+    for leaked in ("Lab AP", "example-ssid", "fwap-D"):
+        assert leaked not in serialized
+    profile_id = "profile.123e4567-e89b-12d3-a456-426614174000"
+    assert profile_id in paths
+    # The MAC segment is a token, and depth stops at three segments.
+    assert "assets.**REDACTED_MAC_1**.model" in paths
+    assert "assets.**REDACTED_MAC_1**.sysConfig" in paths
+    assert f"{profile_id}.ssid" in paths
+    # A known asset uid survives the key rule; an SSID value never appears.
+    assert "assets.ap-uid-1.sysConfig" in paths
+    assert not [path for path in paths if len(path.split(".")) > 3]
+    # The token matches the same MAC redacted anywhere else in the dump.
+    init = init_payload_redaction.redact_runtime_init_payload(
+        {"hosts": [{"mac": "02:00:00:00:00:01"}]},
+        context=context,
+    )
+    assert init["hosts"][0]["mac"] == "**REDACTED_MAC_1**"
+
+
+def test_redact_wifi_key_rule_tokenizes_non_field_keys() -> None:
+    """Test the D8 key rule keeps only field-like, uuid, uid or MAC keys."""
+    from custom_components.firewalla_local.helpers import init_payload_redaction
+
+    context = init_payload_redaction._RedactionContext()
+    asset_uids = frozenset({"ap-uid-1"})
+    known_names = frozenset({"example-ssid", "example host"})
+    capture = {
+        "stationStatus": {
+            "Smith Family WiFi": {},
+            "kids-ipad": {},
+            "020000000001": {"band": "5g"},
+            "SN FWAP123456": {},
+            "Example-SSID": {},
+            "Example Host": {},
+            "123e4567-e89b-12d3-a456-426614174000": {},
+            "ap-uid-1": {},
+            "field_name1": {},
+        }
+    }
+
+    redacted = init_payload_redaction.redact_wifi_capture(
+        capture, context=context, asset_uids=asset_uids, known_names=known_names
+    )
+    serialized = json.dumps(redacted)
+    stations = redacted["stationStatus"]
+
+    for leaked in (
+        "Smith Family WiFi",
+        "kids-ipad",
+        "020000000001",
+        "SN FWAP123456",
+        "Example-SSID",
+        "Example Host",
+    ):
+        assert leaked not in serialized
+    # Spaced, dashed, one-word-SSID and serial-like keys land on stable
+    # per-dump KEY tokens; the known SSID and host name match case-insensitively.
+    tokened = [key for key in stations if key.startswith("**REDACTED_KEY_")]
+    assert len(tokened) == 5
+    assert len(set(tokened)) == 5
+    # The 12-hex key joins the same MAC token as the colon spelling.
+    assert "**REDACTED_MAC_1**" in stations
+    assert stations["**REDACTED_MAC_1**"] == {"band": "5g"}
+    assert "020000000001" not in stations
+    # Uuids, known asset uids and field names are kept.
+    assert "123e4567-e89b-12d3-a456-426614174000" in stations
+    assert "ap-uid-1" in stations
+    assert "field_name1" in stations
+
+
+def test_redact_wifi_key_tokenizes_one_word_known_names() -> None:
+    """Test one-word SSID/host keys land on KEY tokens via known_names.
+
+    Without the known-name check these keys look like field names and would
+    be kept; this fails if that check is removed.
+    """
+    from custom_components.firewalla_local.helpers import init_payload_redaction
+
+    capture = {
+        "stationStatus": {
+            "ExampleNet": {"band": "5g"},
+            "DEN": {"band": "6g"},
+            "unrelated": {"band": "5g"},
+        }
+    }
+
+    redacted = init_payload_redaction.redact_wifi_capture(
+        capture, known_names=frozenset({"examplenet", "den"})
+    )
+    stations = redacted["stationStatus"]
+
+    assert "ExampleNet" not in stations
+    assert "DEN" not in stations
+    assert stations["unrelated"] == {"band": "5g"}
+    key_tokens = sorted(key for key in stations if key.startswith("**REDACTED_KEY_"))
+    assert len(key_tokens) == 2
+    assert stations[key_tokens[0]] == {"band": "5g"}
+    assert stations[key_tokens[1]] == {"band": "6g"}

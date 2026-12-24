@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sys
@@ -106,6 +107,12 @@ _FWAPC_OP_STATION_CONTROLS: Final = ("stationControls", "/config/stations")
 _FWAPC_OP_SWITCH_TOPOLOGY: Final = ("switchTopology", "/status/wired_station")
 _FWAPC_OP_SWITCH_INFO: Final = ("switchInfo", "/status/switch")
 _FWAPC_OP_COUNTRY: Final = ("fwapcCountry", "/config/country")
+# Wi-Fi status capture (diagnostics only, 2.12.2): one op per AP uid and per AP
+# group id, plus the two controller-wide endpoints. The per-uid/per-id result
+# keys are assembled into maps by async_get_wifi_capture_payload, so they never
+# reach diagnostics; only the four documented result keys do.
+_FWAPC_OP_SSID_STATUS: Final = ("ssidStatus", "/status/ssid")
+_FWAPC_OP_STATION_STATUS: Final = ("stationStatus", "/status/station")
 _RUNTIME_FWAPC_OPS: Final = (_FWAPC_OP_SWITCH_TOPOLOGY, _FWAPC_OP_SWITCH_INFO)
 _PAIRING_FWAPC_OPS: Final = (
     _FWAPC_OP_STATION_CONTROLS,
@@ -679,6 +686,104 @@ class FirewallaApiClient:
             },
             target=DEFAULT_INIT_TARGET,
             log_level=log_level,
+        )
+
+    async def _async_send_wifi_capture_init(
+        self,
+        fwapc_ops: list[dict[str, object]],
+        *,
+        full: bool,
+    ) -> dict[str, object]:
+        """Send one wifi-capture init, bounded by the pairing timeout.
+
+        The message-level ``COMMAND_TIMEOUT`` tells the box how long its side
+        may take; the ``asyncio`` timeout bounds our side, because a hung
+        FWAPC op must not stall a diagnostics download for minutes.
+        """
+        if full:
+            data: dict[str, object] = {
+                _COMMAND_GET_KEY: DEFAULT_INIT_TARGET,
+                _COMMAND_INIT_INCLUDE_INACTIVE_HOSTS_KEY: True,
+                _PAIRING_FWAPC_OPS_KEY: fwapc_ops,
+            }
+        else:
+            data = {
+                _PAIRING_COMMAND_TIMEOUT_KEY: _PAIRING_TIMEOUT_SECONDS,
+                _PAIRING_FWAPC_OPS_KEY: fwapc_ops,
+            }
+        async with asyncio.timeout(_PAIRING_TIMEOUT_SECONDS):
+            return await self._async_send_local_message(
+                message_type=_INIT_MESSAGE_TYPE,
+                data=data,
+                target=DEFAULT_INIT_TARGET,
+            )
+
+    async def async_get_wifi_capture_payload(
+        self,
+        *,
+        ap_uids: tuple[str, ...] = (),
+        group_ids: tuple[str, ...] = (),
+    ) -> tuple[dict[str, object], str, str | None]:
+        """Fetch the four FWAPC Wi-Fi status endpoints for a diagnostics capture.
+
+        Sends one init carrying only these ``fwapcOps`` (no host build, no
+        change to the runtime poll) and returns the four result keys
+        (``apLiveStats``, ``ssidStatus``, ``stationStatus``, ``apGroupStatus``),
+        with a missing key as ``None`` and a missing per-uid entry left out of
+        its map, plus the request form (``"fwapcOps-only"``) and no first
+        error. If the ops-only request raises, times out, or answers without
+        any of the capture keys, one full init with the same ops follows and
+        only the four keys are kept (form ``"init-fallback"``, first error
+        class in ``first_error``); still read-only GET ops, never stored on
+        the coordinator. Each send is bounded by the pairing timeout.
+        """
+        ops: list[tuple[str, str]] = [
+            (f"apLiveStats_{uid}", f"/status/ap/{uid}/live_stats") for uid in ap_uids
+        ]
+        ops.append(_FWAPC_OP_SSID_STATUS)
+        ops.append(_FWAPC_OP_STATION_STATUS)
+        ops.extend(
+            (f"apGroupStatus_{group_id}", f"/status/group/{group_id}")
+            for group_id in group_ids
+        )
+        op_keys = [result_key for result_key, _ in ops]
+        fwapc_ops = _build_fwapc_ops(tuple(ops))
+        first_error: str | None = None
+        try:
+            payload = await self._async_send_wifi_capture_init(fwapc_ops, full=False)
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            # The lone ops did not come back at all: retry inside a full init,
+            # which is the shape the runtime poll already proves works.
+            first_error = type(err).__name__
+            payload = await self._async_send_wifi_capture_init(fwapc_ops, full=True)
+            request_form = "init-fallback"
+        else:
+            request_form = "fwapcOps-only"
+            if not any(key in payload for key in op_keys):
+                # The box answered but ignored the lone ops: same retry.
+                payload = await self._async_send_wifi_capture_init(fwapc_ops, full=True)
+                request_form = "init-fallback"
+        ap_live_stats: dict[str, object] = {}
+        for uid in ap_uids:
+            result = payload.get(f"apLiveStats_{uid}")
+            if result is not None:
+                ap_live_stats[uid] = result
+        ap_group_status: dict[str, object] = {}
+        for group_id in group_ids:
+            result = payload.get(f"apGroupStatus_{group_id}")
+            if result is not None:
+                ap_group_status[group_id] = result
+        return (
+            {
+                "apLiveStats": ap_live_stats,
+                "ssidStatus": payload.get("ssidStatus"),
+                "stationStatus": payload.get("stationStatus"),
+                "apGroupStatus": ap_group_status,
+            },
+            request_form,
+            first_error,
         )
 
     async def async_get_alarms(
