@@ -612,6 +612,20 @@ def _redact_value(
     return _redact_scalar(value, context)
 
 
+def _redact_error_item(item: Any, context: _RedactionContext) -> Any:
+    """Redact one diagnostics ``errors`` entry while keeping the error count.
+
+    Free-text strings may carry names or addresses, so every string becomes
+    ``**REDACTED**``. Non-string scalars (numbers, bools, None) keep the
+    standard scalar handling.
+    """
+    if isinstance(item, str):
+        return _REDACTED
+    if isinstance(item, (Mapping, list)):
+        return _REDACTED
+    return _redact_scalar(item, context)
+
+
 def _redact_allowlisted_mapping(
     mapping: Mapping[str, Any],
     spec: _AllowlistSpec,
@@ -658,10 +672,7 @@ def _redact_allowlisted_mapping(
                 redacted[redacted_key] = None
             elif isinstance(value, list):
                 redacted[redacted_key] = [
-                    _REDACTED
-                    if isinstance(item, (Mapping, list))
-                    else _redact_scalar(item, context)
-                    for item in value
+                    _redact_error_item(item, context) for item in value
                 ]
             else:
                 redacted[redacted_key] = _REDACTED
@@ -716,10 +727,7 @@ def _redact_switch_info(value: Any, context: _RedactionContext) -> Any:
                 redacted[redacted_key] = None
             elif isinstance(item, list):
                 redacted[redacted_key] = [
-                    _REDACTED
-                    if isinstance(err, (Mapping, list))
-                    else _redact_scalar(err, context)
-                    for err in item
+                    _redact_error_item(err, context) for err in item
                 ]
             else:
                 redacted[redacted_key] = _REDACTED

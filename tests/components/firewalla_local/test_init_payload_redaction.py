@@ -1041,3 +1041,58 @@ def test_redact_switch_topology_and_switch_info_allowlist_u5() -> None:
         "Private label",
     ):
         assert secret not in serialized
+
+
+def test_redact_errors_strings_fully_redacted_d4() -> None:
+    """Test D4: diagnostics errors strings are fully redacted, count kept."""
+    payload = {
+        "switchTopology": {
+            "info": {"tree": []},
+            "errors": [
+                "timeout calling wired_station for host Main Box",
+                "poll failed",
+            ],
+        },
+        "switchInfo": {
+            "info": {
+                "02:00:00:00:02:01": {
+                    "activeBranch": "main",
+                    "systemStatus": {"systemDateTime": "2026-12-23T00:00:00Z"},
+                }
+            },
+            "errors": [
+                "switch poll failed for branch office",
+                500,
+                False,
+                None,
+                {"unexpected": "object"},
+            ],
+        },
+    }
+
+    redacted = redact_runtime_init_payload(payload)
+
+    # A timestamp and a firmware branch name identify nothing, so they stay.
+    info = redacted["switchInfo"]["info"]
+    record = next(iter(info.values()))
+    assert record["activeBranch"] == "main"
+    assert record["systemStatus"]["systemDateTime"] == "2026-12-23T00:00:00Z"
+
+    topology_errors = redacted["switchTopology"]["errors"]
+    assert topology_errors == ["**REDACTED**", "**REDACTED**"]
+
+    info_errors = redacted["switchInfo"]["errors"]
+    assert len(info_errors) == 5
+    assert info_errors[0] == "**REDACTED**"
+    assert info_errors[1] == 500
+    assert info_errors[2] is False
+    assert info_errors[3] is None
+    assert info_errors[4] == "**REDACTED**"
+
+    serialized = json.dumps(redacted)
+    for secret in (
+        "timeout calling wired_station for host Main Box",
+        "poll failed",
+        "switch poll failed for branch office",
+    ):
+        assert secret not in serialized
