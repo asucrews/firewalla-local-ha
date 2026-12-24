@@ -559,6 +559,21 @@
           "upstream_port": {
             "name": "Upstream port"
           },
+          "switch_health": {
+            "name": "Switch health"
+          },
+          "switch_uptime": {
+            "name": "Switch uptime"
+          },
+          "switch_agent_version": {
+            "name": "Switch agent version"
+          },
+          "poe_budget_util": {
+            "name": "PoE budget util"
+          },
+          "switch_live_firmware_version": {
+            "name": "Switch live firmware version"
+          },
           "purpose": {
             "name": "Purpose",
             "state": {

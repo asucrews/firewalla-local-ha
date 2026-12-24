@@ -11,6 +11,12 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.firewalla_local.const import (
+    ATTR_SWITCH_AGENT_VERSION,
+    ATTR_SWITCH_FIRMWARE_VERSION,
+    ATTR_SWITCH_HEALTH,
+    ATTR_SWITCH_LIVE_FIRMWARE_VERSION,
+    ATTR_SWITCH_POE_BUDGET_UTIL,
+    ATTR_SWITCH_UPTIME,
     CONF_AID,
     CONF_EID,
     CONF_GID,
@@ -105,6 +111,7 @@ def _payload(*, include_switch_info: bool = True) -> dict[str, object]:
                     },
                     _SWITCH_MAC: {
                         "model": "fwsw-B",
+                        "ver": "1.11.0",
                         "sysConfig": {"name": "Lab Switch"},
                     },
                 }
@@ -337,3 +344,70 @@ async def test_late_appearing_switch_gets_entities(hass: HomeAssistant) -> None:
     assert (
         len(_entries_for_prefix(hass, entry.entry_id, "binary_sensor", "switch_")) == 11
     )
+
+
+async def test_switch_status_live_attributes(hass: HomeAssistant) -> None:
+    """Test Switch Status carries live D6 attributes alongside config sources."""
+    entry = _make_entry()
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=_payload()),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot(),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    status_state = _state_for_unique_suffix(
+        hass, "binary_sensor", f"_ap_{_SWITCH_MAC}_system_status_binary_sensor"
+    )
+    assert status_state.state == STATE_ON
+    attributes = status_state.attributes
+    assert attributes[ATTR_SWITCH_HEALTH] == "Healthy"
+    assert attributes[ATTR_SWITCH_UPTIME] == 86400
+    assert attributes[ATTR_SWITCH_AGENT_VERSION] == "1.12.0"
+    assert attributes[ATTR_SWITCH_POE_BUDGET_UTIL] == 114
+    assert attributes[ATTR_SWITCH_LIVE_FIRMWARE_VERSION] == "1.12.0"
+    # firmware_version keeps its config (ver) source.
+    assert attributes[ATTR_SWITCH_FIRMWARE_VERSION] == "1.11.0"
+
+
+async def test_switch_status_live_attributes_absent_without_live_data(
+    hass: HomeAssistant,
+) -> None:
+    """Test the D6 attributes are absent when no live data exists."""
+    entry = _make_entry()
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=_payload(include_switch_info=False)),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot(),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    status_state = _state_for_unique_suffix(
+        hass, "binary_sensor", f"_ap_{_SWITCH_MAC}_system_status_binary_sensor"
+    )
+    assert status_state.state == STATE_ON
+    for attr_key in (
+        ATTR_SWITCH_HEALTH,
+        ATTR_SWITCH_UPTIME,
+        ATTR_SWITCH_AGENT_VERSION,
+        ATTR_SWITCH_POE_BUDGET_UTIL,
+        ATTR_SWITCH_LIVE_FIRMWARE_VERSION,
+    ):
+        assert attr_key not in status_state.attributes
+    assert status_state.attributes[ATTR_SWITCH_FIRMWARE_VERSION] == "1.11.0"

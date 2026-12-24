@@ -73,16 +73,21 @@ from .const import (
     ATTR_SSID_PAUSED,
     ATTR_SSID_VLAN_ID,
     ATTR_SSID_WPA3,
+    ATTR_SWITCH_AGENT_VERSION,
     ATTR_SWITCH_FIRMWARE_VERSION,
+    ATTR_SWITCH_HEALTH,
     ATTR_SWITCH_IP_ADDRESS,
+    ATTR_SWITCH_LIVE_FIRMWARE_VERSION,
     ATTR_SWITCH_MODEL,
     ATTR_SWITCH_NAME,
+    ATTR_SWITCH_POE_BUDGET_UTIL,
     ATTR_SWITCH_PORTS,
     ATTR_SWITCH_UPLINK_PORT,
     ATTR_SWITCH_UPSTREAM_MAC,
     ATTR_SWITCH_UPSTREAM_NAME,
     ATTR_SWITCH_UPSTREAM_PORT,
     ATTR_SWITCH_UPSTREAM_TYPE,
+    ATTR_SWITCH_UPTIME,
     ATTR_SYSTEM_AUTO_UPGRADE,
     ATTR_SYSTEM_BLUETOOTH_MAC,
     ATTR_SYSTEM_BOOT_COMPLETE,
@@ -747,6 +752,21 @@ class FirewallaAccessPointStatusBinarySensor(_FirewallaAccessPointBinarySensor):
                         network_names_by_uuid.get(port_setting.lan_uid)
                         if port_setting.lan_uid is not None
                         else None
+                    )
+            if (
+                live := self.wireless_manager.get_switch_live(self._asset_id)
+            ) is not None:
+                if live.healthy is not None:
+                    attributes[ATTR_SWITCH_HEALTH] = live.healthy
+                if live.uptime_seconds is not None:
+                    attributes[ATTR_SWITCH_UPTIME] = live.uptime_seconds
+                if live.agent_version is not None:
+                    attributes[ATTR_SWITCH_AGENT_VERSION] = live.agent_version
+                if live.poe_budget_raw is not None:
+                    attributes[ATTR_SWITCH_POE_BUDGET_UTIL] = live.poe_budget_raw
+                if live.firmware_version is not None:
+                    attributes[ATTR_SWITCH_LIVE_FIRMWARE_VERSION] = (
+                        live.firmware_version
                     )
             if (
                 uplink := self.wireless_manager.get_switch_uplink(self._asset_id)
