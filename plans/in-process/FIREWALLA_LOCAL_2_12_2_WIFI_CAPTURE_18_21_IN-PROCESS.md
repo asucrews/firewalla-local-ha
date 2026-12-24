@@ -98,3 +98,32 @@ V3. Live, after install: the user downloads diagnostics twice, 1–2 minutes apa
 ## Review log
 
 - 2026-12-24: plan written; user chose D1 (fetch at diagnostics download).
+- 2026-12-24: implementer T1–T3 done, STOP at CP1 (commits `1b384a7`,
+  `7d567e1`, plus the T3 commit below). What was done: new client method
+  `async_get_wifi_capture_payload` (ops-only init, 15 s COMMAND_TIMEOUT,
+  per-AP/per-group keys assembled into the four result maps); diagnostics
+  `wifi_capture` section (`fetched_at`, `fetched_at_timestamp`, `request`,
+  four redacted results, `{"skipped": "no group ids"}` when no group ids,
+  `{"error": "<class>"}` on any failure); D4 `redact_wifi_capture`
+  default-deny sharing the dump token registry; USER_GUIDE diagnostics line;
+  version 2.12.2 in `manifest.json` + `pyproject.toml`. Venvs: pytest
+  866 passed (`/tmp/claude-1000/fw-venv`, HA 2026.2) and 1026 passed
+  + 1 skipped (`/tmp/claude-1000/fw-venv-314`, HA 2026.10.4); ruff check,
+  ruff format --check and mypy clean. Request form implemented:
+  **fwapcOps-only** (an `init` message whose data holds only COMMAND_TIMEOUT
+  + `fwapcOps`, no `get`/`includeInactiveHosts`). Reasoning: the box runs
+  `fwapcOps` inside init, and the plan's first preference is a request that
+  carries only the ops; a bare `get` message has no documented `fwapcOps`
+  support, while an ops-only init is the smallest change from the proven
+  runtime/pairing inits. Whether the box answers it can only be confirmed
+  live (V3): if the download's `wifi_capture.request` reads
+  `"fwapcOps-only"` with populated results, the form worked; if results are
+  null with no error, the fallback is a full init keeping only the four
+  keys. Deviations: (1) `fetched_at_timestamp` (epoch twin) added beside
+  `fetched_at` — required by `test_time_contract.py`, which fails any bare
+  `_at` key; (2) group ids read from the presumed `networkConfig.apc.groups`
+  mapping — no group field exists anywhere in the repo or docs, so V3 must
+  confirm the location (a wrong guess degrades to the `skipped` marker, not
+  an error); (3) AP uids filtered through the manager's `is_access_point`
+  (model `fwap*` or live data), so a real AP with neither is silently
+  skipped — conservative, matches the entity-creation rule.
