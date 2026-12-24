@@ -1995,6 +1995,98 @@ def test_device_registry_helpers_feature_detection_both_models(
     )
 
 
+def test_device_registry_helpers_entry_filtered_lookup_2026_8(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify D2: the 2026.8-2026.9 entry-filtered lookup path per entry.
+
+    Core 2026.8 added ``async_get_device_by_identifier`` /
+    ``async_get_device_by_connection`` (entry-filtered) while the device model
+    stayed multi-entry until 2026.10. A fake registry with the 2026.8 method
+    signatures and the pre-2026.10 device model must return the device for the
+    right entry and None for another entry's device.
+    """
+    from custom_components.firewalla_local.helpers import (
+        device_registry as dr_helpers,
+    )
+
+    # Pre-2026.10 device model: DeviceEntry has no ``config_entry_id``.
+    monkeypatch.setattr(
+        dr_helpers.dr,
+        "DeviceEntry",
+        type("MultiEntryDevice", (), {"config_entries": set()}),
+    )
+
+    identifier = (DOMAIN, "license-123_tracked_client_02:00:00:00:aa:01")
+    connection = (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:aa:01")
+    own_device = SimpleNamespace(
+        id="dev-own",
+        identifiers={identifier},
+        connections={connection},
+        config_entries={"entry-1"},
+    )
+    other_device = SimpleNamespace(
+        id="dev-other",
+        identifiers={identifier},
+        connections={connection},
+        config_entries={"entry-9"},
+    )
+
+    class _EntryFilteredRegistry:
+        """Fake 2026.8 registry: new methods filter by value and entry."""
+
+        def __init__(self, devices: list[SimpleNamespace]) -> None:
+            self._devices = devices
+
+        def async_get_device_by_identifier(
+            self, wanted: tuple[str, str], config_entry_id: str
+        ) -> SimpleNamespace | None:
+            """Return the device with ``wanted`` owned by ``config_entry_id``."""
+            for device in self._devices:
+                if (
+                    wanted in device.identifiers
+                    and config_entry_id in device.config_entries
+                ):
+                    return device
+            return None
+
+        def async_get_device_by_connection(
+            self, wanted: tuple[str, str], config_entry_id: str
+        ) -> SimpleNamespace | None:
+            """Return the device with ``wanted`` owned by ``config_entry_id``."""
+            for device in self._devices:
+                if (
+                    wanted in device.connections
+                    and config_entry_id in device.config_entries
+                ):
+                    return device
+            return None
+
+    both_entries = _EntryFilteredRegistry([own_device, other_device])
+    assert (
+        async_get_entry_device(both_entries, identifier, "entry-1")  # type: ignore[arg-type]
+        is own_device
+    )
+    assert (
+        async_get_entry_device(both_entries, identifier, "entry-9")  # type: ignore[arg-type]
+        is other_device
+    )
+    assert (
+        async_get_entry_device_by_connection(both_entries, connection, "entry-1")  # type: ignore[arg-type]
+        is own_device
+    )
+    # Another entry's device is invisible to this entry: with only the
+    # foreign device present, the lookup returns None.
+    assert (
+        async_get_entry_device_by_connection(
+            _EntryFilteredRegistry([other_device]),  # type: ignore[arg-type]
+            connection,
+            "entry-1",
+        )
+        is None
+    )
+
+
 async def test_auto_tracker_empty_inventory_keeps_trackers_and_option_off_removes(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -2916,6 +3008,414 @@ async def test_wired_only_startup_reconcile_and_registry_restore_d17(
     )
     assert entity_registry.async_get(wired_tracker.entity_id) is None
     assert entity_registry.async_get(re_wifi_tracker.entity_id) is None
+
+
+async def test_restored_wired_auto_tracker_uses_host_list_presence_d3(
+    hass: HomeAssistant,
+) -> None:
+    """Test D3: restart restore marks wired auto trackers wired, nothing else."""
+    from homeassistant.core import State
+
+    from custom_components.firewalla_local.device_tracker import FirewallaDeviceTracker
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-d3",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-d3",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:05"],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+            CONF_WIRED_CLIENT_TRACKERS: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    entity_registry = er.async_get(hass)
+    for mac in (
+        "02:00:00:00:AA:01",
+        "02:00:00:00:AA:02",
+        "02:00:00:00:AA:03",
+        "02:00:00:00:AA:04",
+    ):
+        entity_registry.async_get_or_create(
+            "device_tracker",
+            DOMAIN,
+            f"{entry.entry_id}_{mac}_device_tracker",
+            config_entry=entry,
+        )
+
+    hosts = tuple(
+        FirewallaHostRuntime(
+            mac=mac,
+            host_name=name,
+            ip_address=ip,
+            group_name=None,
+            network_name="LAN",
+            connection_type=None,
+            last_active=1774285600.0,
+            download_bytes=None,
+            upload_bytes=None,
+            stale=False,
+        )
+        for mac, name, ip in (
+            ("02:00:00:00:AA:01", "Restored Wired", "192.0.2.11"),
+            ("02:00:00:00:AA:02", "Plain Offline", "192.0.2.12"),
+            ("02:00:00:00:AA:03", "No History", "192.0.2.13"),
+            ("02:00:00:00:AA:04", "Back On WiFi", "192.0.2.14"),
+            ("02:00:00:00:AA:05", "Picked Host", "192.0.2.15"),
+        )
+    )
+    # No switchTopology: every wired auto tracker host left the tree, and
+    # AA:04 is back on Wi-Fi via staInfo.
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    "02:00:00:00:01:01": {
+                        "model": "fwap-D",
+                        "sysConfig": {"name": "Lab AP"},
+                    }
+                }
+            }
+        },
+        "hosts": [
+            {
+                "mac": "02:00:00:00:AA:04",
+                "staInfo": {
+                    "assetUID": "02:00:00:00:01:01",
+                    "ssid": "StudioWifi",
+                    "band": "5g",
+                },
+            }
+        ],
+    }
+
+    last_states = {
+        "02:00:00:00:aa:01": State(
+            "device_tracker.restored_wired",
+            STATE_NOT_HOME,
+            {ATTR_DEVICE_TRACKER_IS_WIRED: True},
+        ),
+        "02:00:00:00:aa:02": State(
+            "device_tracker.plain_offline",
+            STATE_NOT_HOME,
+            {ATTR_DEVICE_TRACKER_IS_WIRED: False},
+        ),
+        "02:00:00:00:aa:04": State(
+            "device_tracker.back_on_wifi",
+            STATE_NOT_HOME,
+            {ATTR_DEVICE_TRACKER_IS_WIRED: True},
+        ),
+        "02:00:00:00:aa:05": State(
+            "device_tracker.picked_host",
+            STATE_NOT_HOME,
+            {ATTR_DEVICE_TRACKER_IS_WIRED: True},
+        ),
+    }
+
+    def _fake_last_state(tracker: FirewallaDeviceTracker) -> State | None:
+        return last_states.get(dr.format_mac(tracker._mac))
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(*hosts),
+        ),
+        patch.object(
+            FirewallaDeviceTracker,
+            "async_get_last_state",
+            autospec=True,
+            side_effect=_fake_last_state,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    # Restored is_wired: true keeps host-list presence (home).
+    restored = _device_tracker_state_for_unique_suffix(
+        hass, "_02:00:00:00:AA:01_device_tracker"
+    )
+    assert restored.state == STATE_HOME
+
+    # Restored is_wired: false or absent keeps the old behaviour (not_home).
+    for suffix in (
+        "_02:00:00:00:AA:02_device_tracker",
+        "_02:00:00:00:AA:03_device_tracker",
+    ):
+        assert (
+            _device_tracker_state_for_unique_suffix(hass, suffix).state
+            == STATE_NOT_HOME
+        )
+
+    # A Wi-Fi match wins over a wired restore: Wi-Fi keys, is_wired false.
+    wifi_state = _device_tracker_state_for_unique_suffix(
+        hass, "_02:00:00:00:AA:04_device_tracker"
+    )
+    assert wifi_state.attributes[ATTR_DEVICE_TRACKER_SSID] == "StudioWifi"
+    assert wifi_state.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is False
+    assert ATTR_DEVICE_TRACKER_SWITCH_MAC not in wifi_state.attributes
+
+    # A picked tracker is unaffected by the restore (home via the host list).
+    picked_state = _device_tracker_state_for_unique_suffix(
+        hass, "_02:00:00:00:AA:05_device_tracker"
+    )
+    assert picked_state.state == STATE_HOME
+
+
+async def test_wired_auto_flag_survives_two_restarts_via_restore_cache_d3(
+    hass: HomeAssistant,
+) -> None:
+    """Test D3 amendment (B1): the wired-auto flag persists across restarts.
+
+    The `is_wired` attribute only exists while a topology attachment does,
+    so the flag itself is saved in the restore cache. Goes through the real
+    restore cache across two entry reloads: in tree, out of tree across a
+    restart, and a second restart all stay home; leaving the tree while
+    running then restarting stays home too.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-d3b",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-d3b",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+            CONF_WIRED_CLIENT_TRACKERS: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    host = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:01",
+        host_name="Cache Probe",
+        ip_address="192.0.2.11",
+        group_name=None,
+        network_name="LAN",
+        connection_type="wired",
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    tree_payload: dict[str, object] = {
+        "policyRules": [],
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "mac": "02:00:00:00:00:01",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "mac": "02:00:00:00:02:01",
+                                "parent_port": "eth3",
+                                "child_port": "1",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "mac": "02:00:00:00:AA:01",
+                                        "connectionType": "wired",
+                                        "parent_port": "2",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+    gone_payload: dict[str, object] = {
+        "policyRules": [],
+        "switchTopology": {
+            "info": {
+                "tree": [{"type": "box", "mac": "02:00:00:00:00:01", "children": []}]
+            }
+        },
+    }
+    current = {"payload": tree_payload}
+
+    async def _payload(*args: object, **kwargs: object) -> dict[str, object]:
+        return current["payload"]
+
+    def _tracker_state():
+        return _device_tracker_state_for_unique_suffix(
+            hass, "_02:00:00:00:AA:01_device_tracker"
+        )
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=_payload,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(host),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        in_tree = _tracker_state()
+        assert in_tree.state == STATE_HOME
+        assert in_tree.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is True
+
+        # Host leaves the tree across a restart: host-list presence stays.
+        current["payload"] = gone_payload
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        reload_one = _tracker_state()
+        assert reload_one.state == STATE_HOME
+        assert ATTR_DEVICE_TRACKER_IS_WIRED not in reload_one.attributes
+
+        # A second restart keeps the flag via the restore cache (B1).
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert _tracker_state().state == STATE_HOME
+
+        # Back in the tree, then out again while running: still home.
+        current["payload"] = tree_payload
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert _tracker_state().state == STATE_HOME
+        current["payload"] = gone_payload
+        for _ in range(4):
+            await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert _tracker_state().state == STATE_HOME
+
+        # Restarting after the host left while running stays home too.
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert _tracker_state().state == STATE_HOME
+
+
+async def test_wired_switch_name_omitted_when_none_d6(
+    hass: HomeAssistant,
+) -> None:
+    """Test D6: a wired attachment without a switch name omits switch_name."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-d6",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-d6",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKERS: ["02:00:00:00:AA:01"],
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: False,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    hosts = (
+        FirewallaHostRuntime(
+            mac="02:00:00:00:AA:01",
+            host_name="Unnamed Switch Host",
+            ip_address="192.0.2.11",
+            group_name=None,
+            network_name="LAN",
+            connection_type="wired",
+            last_active=1774285600.0,
+            download_bytes=None,
+            upload_bytes=None,
+            stale=False,
+        ),
+    )
+    # The switch node carries no name and matches no apc asset, so the
+    # attachment has a switch MAC and port but switch_name None.
+    payload: dict[str, object] = {
+        "policyRules": [],
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "name": "Router Box",
+                        "mac": "02:00:00:00:00:01",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "mac": "02:00:00:00:02:01",
+                                "parent_port": "eth3",
+                                "child_port": "1",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "name": "Unnamed Switch Host",
+                                        "mac": "02:00:00:00:AA:01",
+                                        "connectionType": "wired",
+                                        "parent_port": "2",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=AsyncMock(return_value=payload),
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(*hosts),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    state = _device_tracker_state_for_unique_suffix(
+        hass, "_02:00:00:00:AA:01_device_tracker"
+    )
+    assert state.attributes[ATTR_DEVICE_TRACKER_SWITCH_MAC] == "02:00:00:00:02:01"
+    assert state.attributes[ATTR_DEVICE_TRACKER_SWITCH_PORT] == 2
+    assert ATTR_SWITCH_NAME not in state.attributes
+    assert state.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is True
 
 
 async def test_wifi_auto_tracker_on_switch_port_gates_presence_on_wired_option(

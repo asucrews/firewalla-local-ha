@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Any
+
 from homeassistant.components.device_tracker import ScannerEntity  # type: ignore[attr-defined]
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
@@ -55,6 +59,19 @@ from .utils.mac import normalize_mac_address
 from .utils.values import iso_instant
 
 PARALLEL_UPDATES = 0
+
+_RESTORE_WIRED_AUTO_KEY: str = "is_wired_auto"
+
+
+@dataclass(frozen=True, slots=True)
+class _WiredAutoRestoreData(ExtraStoredData):
+    """Extra restore data keeping the wired-auto flag across restarts."""
+
+    is_wired_auto: bool
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dict of the restore data."""
+        return {_RESTORE_WIRED_AUTO_KEY: self.is_wired_auto}
 
 
 async def async_setup_entry(
@@ -151,6 +168,7 @@ async def async_setup_entry(
 class FirewallaDeviceTracker(
     CoordinatorEntity[FirewallaDataUpdateCoordinator],
     ScannerEntity,
+    RestoreEntity,
 ):
     """Expose one selected Firewalla host as a router-backed device tracker."""
 
@@ -241,7 +259,11 @@ class FirewallaDeviceTracker(
         """Attach picked trackers to their tracked-client device."""
         await super().async_added_to_hass()
 
-        if not self._is_picked or self.registry_entry is None:
+        if not self._is_picked:
+            await self._restore_wired_auto_flag()
+            return
+
+        if self.registry_entry is None:
             return
 
         entity_registry = er.async_get(self.hass)
@@ -254,6 +276,41 @@ class FirewallaDeviceTracker(
                 self.entity_id,
                 device_id=device_entry.id,
             )
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData | None:
+        """Return the wired-auto flag for the restore cache."""
+        return _WiredAutoRestoreData(is_wired_auto=self._is_wired_auto)
+
+    async def _restore_wired_auto_flag(self) -> None:
+        """Restore the wired-auto flag from the restore cache after a restart.
+
+        A wired auto tracker whose host left the topology tree keeps host-list
+        presence until the host reappears in the tree or on Wi-Fi. The flag
+        saved in the restore cache is authoritative. The last state's
+        ``is_wired`` attribute is kept only as a defensive fallback: the
+        2.12.0 tracker was not a RestoreEntity and saved nothing, and 2.12.1
+        always saves extra data, so the first start after installing 2.12.1
+        behaves like 2.12.0 (no restored presence) and later restarts restore
+        it. Picked and Wi-Fi-matched trackers are never marked wired here.
+        """
+        if (
+            self._is_wired_auto
+            or not get_enabled_wired_client_trackers(self._entry.options)
+            or self.wireless_manager.get_matched_sta_connection(self._mac) is not None
+        ):
+            return
+        extra_data = await self.async_get_last_extra_data()
+        if extra_data is not None:
+            if extra_data.as_dict().get(_RESTORE_WIRED_AUTO_KEY) is True:
+                self._is_wired_auto = True
+            return
+        last_state = await self.async_get_last_state()
+        if (
+            last_state is not None
+            and last_state.attributes.get(ATTR_DEVICE_TRACKER_IS_WIRED) is True
+        ):
+            self._is_wired_auto = True
 
     @property
     def _host(self) -> FirewallaHostRuntime | None:
@@ -382,7 +439,8 @@ class FirewallaDeviceTracker(
             wired := self.wireless_manager.get_wired_attachment(self._mac)
         ) is not None:
             attributes[ATTR_DEVICE_TRACKER_SWITCH_MAC] = wired.switch_mac
-            attributes[ATTR_SWITCH_NAME] = wired.switch_name
+            if wired.switch_name is not None:
+                attributes[ATTR_SWITCH_NAME] = wired.switch_name
             if wired.switch_port is not None:
                 attributes[ATTR_DEVICE_TRACKER_SWITCH_PORT] = wired.switch_port
             attributes[ATTR_DEVICE_TRACKER_IS_WIRED] = True

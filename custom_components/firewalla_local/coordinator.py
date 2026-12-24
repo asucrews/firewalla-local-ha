@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
@@ -235,6 +235,7 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
         )
         self._llm_tool_mode = get_llm_tool_mode(config_entry.options)
         self._unavailable_logged = False
+        self._reconcile_error_logged = False
         super().__init__(
             hass,
             LOGGER,
@@ -262,6 +263,26 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
         self.wireless_manager = wireless_manager
         self.alarm_manager = alarm_manager
         self.flow_manager = flow_manager
+
+    def _reconcile_devices_safely(self, reconcile: Callable[[], None]) -> None:
+        """Run one per-poll device reconcile without failing the refresh.
+
+        One registry fault logs one warning, then stays quiet until a
+        reconcile succeeds again, while entity updates keep flowing.
+        """
+        try:
+            reconcile()
+        except Exception:
+            if self._reconcile_error_logged:
+                return
+            self._reconcile_error_logged = True
+            LOGGER.warning(
+                "Error reconciling Firewalla devices during refresh; "
+                "entity updates continue",
+                exc_info=True,
+            )
+        else:
+            self._reconcile_error_logged = False
 
     async def _async_update_data(self) -> FirewallaRuntimeSnapshot:
         """Fetch data from Firewalla Local."""
@@ -308,12 +329,19 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
         if self.wireless_manager is not None:
             self.wireless_manager.handle_refresh(self.last_init_payload or {})
             if self.integration_manager is not None:
-                self.integration_manager.async_reconcile_ap_devices(
-                    self.wireless_manager.get_access_points(),
-                    prune=False,
+                integration_manager = self.integration_manager
+                wireless_manager = self.wireless_manager
+                self._reconcile_devices_safely(
+                    lambda: integration_manager.async_reconcile_ap_devices(
+                        wireless_manager.get_access_points(),
+                        prune=False,
+                    )
                 )
         elif self.integration_manager is not None:
-            self.integration_manager.async_reconcile_primary_device_macs()
+            integration_manager = self.integration_manager
+            self._reconcile_devices_safely(
+                integration_manager.async_reconcile_primary_device_macs
+            )
         if self.alarm_manager is not None:
             self.alarm_manager.handle_refresh(snapshot)
 
