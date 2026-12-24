@@ -42,6 +42,15 @@ D3. Restart presence for wired auto trackers. `FirewallaDeviceTracker` gains `Re
     reappears in the tree or turns up on Wi-Fi (the existing `_handle_coordinator_update` rules then take
     over unchanged). Nothing else is restored. Check that `ScannerEntity` plus `RestoreEntity` works on both
     test venvs.
+    D3 amendment (pre-review round 1, B1): the `is_wired` attribute is only published while a topology
+    attachment exists, so a restored or still-running wired-auto tracker whose host is out of the tree
+    writes no `is_wired`, and a second restart (or a restart after the host left the tree while HA was
+    running) loses the flag. Save `_is_wired_auto` in `extra_restore_state_data` (a small `ExtraStoredData`
+    with one bool) and read it with `async_get_last_extra_data()`; fall back to the last state's `is_wired`
+    attribute only when no extra data exists (upgrade from 2.12.0). Same restore conditions as above.
+    Visible attributes do not change. Add a test that goes through the real restore cache across two
+    entry reloads (in tree → out of tree across restart → second restart stays home; and left tree while
+    running → restart stays home).
 D4. Diagnostics `errors`: in `helpers/init_payload_redaction.py` (the `key_lower == "errors"` branch),
     replace every string entry with `**REDACTED**`, keeping the list length so the count of errors is still
     visible. Non-string scalars (numbers, bools, None) keep the current `_redact_scalar` handling.
@@ -123,3 +132,12 @@ V3. Live, after the user installs 2.12.1: trackers and Switch Status unchanged a
   neither test venv); verified working on both venvs. Release-notes
   draft for the 2.12.1 GitHub release is in the CP1 handoff report
   (no PR opened; implementer stops at CP1).
+- 2026-12-24: pre-review round 1 B1 fix (D3 amendment): `_is_wired_auto` is
+  now saved via `extra_restore_state_data` and read with
+  `async_get_last_extra_data()`; the last state's `is_wired` attribute is
+  only an upgrade fallback when no extra data exists. New real-restore-cache
+  test across two reloads plus leave-while-running then restart (verified it
+  fails without the fix). V1 on head: ruff check pass, format clean, mypy
+  clean, pytest HA 2026.2 855 passed, HA 2026.10.4 1015 passed + 1 skipped
+  (pre-existing skip). No visible attribute change.
+- 2026-12-24: CP1 pre-review round 1 (Sonnet): FIXES NEEDED, B1 blocking (restored wired flag lost on a second restart). Planner amended D3 to use extra restore data.

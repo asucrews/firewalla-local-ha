@@ -3180,6 +3180,146 @@ async def test_restored_wired_auto_tracker_uses_host_list_presence_d3(
     assert picked_state.state == STATE_HOME
 
 
+async def test_wired_auto_flag_survives_two_restarts_via_restore_cache_d3(
+    hass: HomeAssistant,
+) -> None:
+    """Test D3 amendment (B1): the wired-auto flag persists across restarts.
+
+    The `is_wired` attribute only exists while a topology attachment does,
+    so the flag itself is saved in the restore cache. Goes through the real
+    restore cache across two entry reloads: in tree, out of tree across a
+    restart, and a second restart all stay home; leaving the tree while
+    running then restarting stays home too.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="license-d3b",
+        title="Firewalla (192.0.2.1)",
+        data={
+            CONF_LICENSE: "license-d3b",
+            CONF_HOST: "192.0.2.1",
+            CONF_GID: "gid-123",
+            CONF_EID: "eid-123",
+            CONF_AID: "aid-123",
+            CONF_SYMMETRIC_KEY: "symmetric-key",
+        },
+        options={
+            CONF_DEVICE_TRACKER_AWAY_WINDOW: 15,
+            CONF_WIFI_CLIENT_TRACKERS: True,
+            CONF_WIRED_CLIENT_TRACKERS: True,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    host = FirewallaHostRuntime(
+        mac="02:00:00:00:AA:01",
+        host_name="Cache Probe",
+        ip_address="192.0.2.11",
+        group_name=None,
+        network_name="LAN",
+        connection_type="wired",
+        last_active=1774285600.0,
+        download_bytes=None,
+        upload_bytes=None,
+        stale=False,
+    )
+    tree_payload: dict[str, object] = {
+        "policyRules": [],
+        "switchTopology": {
+            "info": {
+                "tree": [
+                    {
+                        "type": "box",
+                        "mac": "02:00:00:00:00:01",
+                        "children": [
+                            {
+                                "type": "switch",
+                                "mac": "02:00:00:00:02:01",
+                                "parent_port": "eth3",
+                                "child_port": "1",
+                                "children": [
+                                    {
+                                        "type": "device",
+                                        "mac": "02:00:00:00:AA:01",
+                                        "connectionType": "wired",
+                                        "parent_port": "2",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+    gone_payload: dict[str, object] = {
+        "policyRules": [],
+        "switchTopology": {
+            "info": {
+                "tree": [{"type": "box", "mac": "02:00:00:00:00:01", "children": []}]
+            }
+        },
+    }
+    current = {"payload": tree_payload}
+
+    async def _payload(*args: object, **kwargs: object) -> dict[str, object]:
+        return current["payload"]
+
+    def _tracker_state():
+        return _device_tracker_state_for_unique_suffix(
+            hass, "_02:00:00:00:AA:01_device_tracker"
+        )
+
+    with (
+        patch(
+            "custom_components.firewalla_local.managers.host_manager.dt_util.utcnow",
+            return_value=_PATCHED_NOW,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.async_get_runtime_init_payload",
+            new=_payload,
+        ),
+        patch(
+            "custom_components.firewalla_local.api.client.FirewallaApiClient.build_runtime_snapshot",
+            return_value=_snapshot_with_hosts(host),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        in_tree = _tracker_state()
+        assert in_tree.state == STATE_HOME
+        assert in_tree.attributes[ATTR_DEVICE_TRACKER_IS_WIRED] is True
+
+        # Host leaves the tree across a restart: host-list presence stays.
+        current["payload"] = gone_payload
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        reload_one = _tracker_state()
+        assert reload_one.state == STATE_HOME
+        assert ATTR_DEVICE_TRACKER_IS_WIRED not in reload_one.attributes
+
+        # A second restart keeps the flag via the restore cache (B1).
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert _tracker_state().state == STATE_HOME
+
+        # Back in the tree, then out again while running: still home.
+        current["payload"] = tree_payload
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert _tracker_state().state == STATE_HOME
+        current["payload"] = gone_payload
+        for _ in range(4):
+            await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert _tracker_state().state == STATE_HOME
+
+        # Restarting after the host left while running stays home too.
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert _tracker_state().state == STATE_HOME
+
+
 async def test_wired_switch_name_omitted_when_none_d6(
     hass: HomeAssistant,
 ) -> None:
