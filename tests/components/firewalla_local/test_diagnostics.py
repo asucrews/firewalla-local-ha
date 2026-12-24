@@ -893,3 +893,38 @@ async def test_diagnostics_wifi_capture_shares_tokens_with_init_payload(
     init_payload = cast(dict[str, Any], diagnostics["runtime_init_payload"])
     assert capture_token == init_payload["hosts"][1]["mac"]
     assert capture_token != init_payload["hosts"][0]["mac"]
+
+
+async def test_diagnostics_wifi_capture_tokenizes_ap_and_group_names(
+    hass: HomeAssistant,
+) -> None:
+    """Test one-word AP and group names from the payload become KEY tokens."""
+    coordinator = _wifi_coordinator(
+        capture_result={
+            "apLiveStats": {},
+            "ssidStatus": None,
+            "stationStatus": {
+                "Upstairs": {"band": "5g"},
+                "upstairs": {"band": "6g"},
+                "Family": {"state": "active"},
+            },
+            "apGroupStatus": {},
+        }
+    )
+    coordinator.last_init_payload["networkConfig"]["apc"] = {
+        "assets": {"ap-uid-1": {"sysConfig": {"name": "Upstairs"}}},
+        "groups": {"g1": {"name": "Family"}},
+        "profile": {},
+    }
+    diagnostics = await async_get_config_entry_diagnostics(
+        hass, _wifi_entry(coordinator)
+    )
+
+    section = cast(dict[str, Any], diagnostics["wifi_capture"])
+    serialized = json.dumps(section["stationStatus"])
+    assert "Upstairs" not in serialized
+    assert "Family" not in serialized
+    stations = cast(dict[str, Any], section["stationStatus"])
+    key_tokens = sorted(key for key in stations if key.startswith("**REDACTED_KEY_"))
+    # AP name in two casings plus the group name: three distinct tokens.
+    assert len(key_tokens) == 3

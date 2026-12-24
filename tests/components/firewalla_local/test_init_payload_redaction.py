@@ -1335,3 +1335,33 @@ def test_redact_wifi_key_rule_tokenizes_non_field_keys() -> None:
     assert "123e4567-e89b-12d3-a456-426614174000" in stations
     assert "ap-uid-1" in stations
     assert "field_name1" in stations
+
+
+def test_redact_wifi_key_tokenizes_one_word_known_names() -> None:
+    """Test one-word SSID/host keys land on KEY tokens via known_names.
+
+    Without the known-name check these keys look like field names and would
+    be kept; this fails if that check is removed.
+    """
+    from custom_components.firewalla_local.helpers import init_payload_redaction
+
+    capture = {
+        "stationStatus": {
+            "ExampleNet": {"band": "5g"},
+            "DEN": {"band": "6g"},
+            "unrelated": {"band": "5g"},
+        }
+    }
+
+    redacted = init_payload_redaction.redact_wifi_capture(
+        capture, known_names=frozenset({"examplenet", "den"})
+    )
+    stations = redacted["stationStatus"]
+
+    assert "ExampleNet" not in stations
+    assert "DEN" not in stations
+    assert stations["unrelated"] == {"band": "5g"}
+    key_tokens = sorted(key for key in stations if key.startswith("**REDACTED_KEY_"))
+    assert len(key_tokens) == 2
+    assert stations[key_tokens[0]] == {"band": "5g"}
+    assert stations[key_tokens[1]] == {"band": "6g"}

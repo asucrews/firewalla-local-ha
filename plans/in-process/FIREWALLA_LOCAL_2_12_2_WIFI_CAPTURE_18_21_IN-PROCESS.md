@@ -172,4 +172,11 @@ V3. Live, after install: the user downloads diagnostics twice, 1–2 minutes apa
   set. Enum values lost the space. New tests pin the key rule, the timeout
   bound, the shared registry, and generic fixtures; USER_GUIDE needed no
   change (bound still 30 s).
+- 2026-12-24: pre-review round 2 PASS (Sonnet); review APPROVED (Claude
+  Opus). Pre-PR: one-word known-name test (fails with the check removed) plus
+  AP names (`apc.assets[*].sysConfig.name`) and AP group names
+  (`apc.groups[*].name`) in `known_names`, with a diagnostics test. Follow-ups:
+  `first_error` is lost when the fallback also fails; SSIDs that appear only in
+  `staInfo`/interface records and the no-init-payload case stay uncovered; V3
+  scans numbers and keys in a live download for anything the rules missed.
 - 2026-12-24: pre-review round 1 (Sonnet): FIXES NEEDED (B1 non-MAC keys kept verbatim, B2 timeout not enforced). Planner added D8.

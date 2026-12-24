@@ -74,11 +74,11 @@ _HOST_NAME_KEYS: Final = ("name", "bname", "dhcpName", "bonjourName")
 def _wifi_capture_key_knowledge(
     last_init_payload: object,
 ) -> tuple[frozenset[str], frozenset[str]]:
-    """Collect asset uids and SSID/host names from the last init payload.
+    """Collect asset uids and AP/SSID/host/group names from the last payload.
 
-    Asset uids let opaque map keys survive the D8 key rule; SSID and host
-    names make even one-word lookalikes land on KEY tokens. Compared
-    case-insensitively; only key names are ever used, never values.
+    Asset uids let opaque map keys survive the D8 key rule; AP, SSID, host
+    and group names make even one-word lookalikes land on KEY tokens.
+    Compared case-insensitively; only key names are ever used, never values.
     """
     asset_uids: set[str] = set()
     known_names: set[str] = set()
@@ -92,6 +92,15 @@ def _wifi_capture_key_knowledge(
             asset_uids.update(
                 key.lower() for key in assets if isinstance(key, str) and key
             )
+            for raw_asset in assets.values():
+                if not isinstance(raw_asset, dict):
+                    continue
+                sys_config = raw_asset.get("sysConfig")
+                if not isinstance(sys_config, dict):
+                    continue
+                ap_name = sys_config.get("name")
+                if isinstance(ap_name, str) and ap_name.strip():
+                    known_names.add(ap_name.strip().lower())
         profile = apc.get("profile")
         if isinstance(profile, dict):
             for raw_profile in profile.values():
@@ -100,6 +109,14 @@ def _wifi_capture_key_knowledge(
                 ssid = raw_profile.get("ssid")
                 if isinstance(ssid, str) and ssid.strip():
                     known_names.add(ssid.strip().lower())
+        groups = apc.get("groups")
+        if isinstance(groups, dict):
+            for raw_group in groups.values():
+                if not isinstance(raw_group, dict):
+                    continue
+                group_name = raw_group.get("name")
+                if isinstance(group_name, str) and group_name.strip():
+                    known_names.add(group_name.strip().lower())
     live_assets = last_init_payload.get("assets")
     if isinstance(live_assets, dict):
         asset_uids.update(
