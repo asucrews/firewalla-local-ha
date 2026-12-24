@@ -46,8 +46,11 @@ D3. Restart presence for wired auto trackers. `FirewallaDeviceTracker` gains `Re
     attachment exists, so a restored or still-running wired-auto tracker whose host is out of the tree
     writes no `is_wired`, and a second restart (or a restart after the host left the tree while HA was
     running) loses the flag. Save `_is_wired_auto` in `extra_restore_state_data` (a small `ExtraStoredData`
-    with one bool) and read it with `async_get_last_extra_data()`; fall back to the last state's `is_wired`
-    attribute only when no extra data exists (upgrade from 2.12.0). Same restore conditions as above.
+    with one bool) and read it with `async_get_last_extra_data()`; keep the last state's `is_wired`
+    attribute only as a defensive fallback when no extra data exists (it never helps an upgrade from
+    2.12.0, whose tracker was not a RestoreEntity and saved nothing, and 2.12.1 always saves extra
+    data — so the first start after installing 2.12.1 behaves like 2.12.0 with no restored presence,
+    and later restarts restore it). Same restore conditions as above.
     Visible attributes do not change. Add a test that goes through the real restore cache across two
     entry reloads (in tree → out of tree across restart → second restart stays home; and left tree while
     running → restart stays home).
@@ -135,9 +138,14 @@ V3. Live, after the user installs 2.12.1: trackers and Switch Status unchanged a
 - 2026-12-24: pre-review round 1 B1 fix (D3 amendment): `_is_wired_auto` is
   now saved via `extra_restore_state_data` and read with
   `async_get_last_extra_data()`; the last state's `is_wired` attribute is
-  only an upgrade fallback when no extra data exists. New real-restore-cache
-  test across two reloads plus leave-while-running then restart (verified it
-  fails without the fix). V1 on head: ruff check pass, format clean, mypy
-  clean, pytest HA 2026.2 855 passed, HA 2026.10.4 1015 passed + 1 skipped
-  (pre-existing skip). No visible attribute change.
+  kept only as a defensive fallback (never helps a 2.12.0 upgrade, which
+  saved nothing). New real-restore-cache test across two reloads plus
+  leave-while-running then restart (verified it fails without the fix).
+  V1 on head: ruff check pass, format clean, mypy clean, pytest HA 2026.2
+  855 passed, HA 2026.10.4 1015 passed + 1 skipped (pre-existing skip).
+  No visible attribute change. First start after installing 2.12.1 behaves
+  like 2.12.0 (no restored presence); later restarts restore it.
+- 2026-12-24: CP1 pre-review round 2 PASS (Sonnet); review APPROVED
+  (Claude Opus). Follow-up: debug log for later reconcile failures in a
+  streak (new issue).
 - 2026-12-24: CP1 pre-review round 1 (Sonnet): FIXES NEEDED, B1 blocking (restored wired flag lost on a second restart). Planner amended D3 to use extra restore data.

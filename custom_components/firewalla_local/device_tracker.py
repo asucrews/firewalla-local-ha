@@ -287,10 +287,12 @@ class FirewallaDeviceTracker(
 
         A wired auto tracker whose host left the topology tree keeps host-list
         presence until the host reappears in the tree or on Wi-Fi. The flag
-        saved in the restore cache is authoritative; the last state's
-        ``is_wired`` attribute is only a fallback for upgrades from 2.12.0,
-        which wrote no extra data. Picked and Wi-Fi-matched trackers are never
-        marked wired here.
+        saved in the restore cache is authoritative. The last state's
+        ``is_wired`` attribute is kept only as a defensive fallback: the
+        2.12.0 tracker was not a RestoreEntity and saved nothing, and 2.12.1
+        always saves extra data, so the first start after installing 2.12.1
+        behaves like 2.12.0 (no restored presence) and later restarts restore
+        it. Picked and Wi-Fi-matched trackers are never marked wired here.
         """
         if (
             self._is_wired_auto
