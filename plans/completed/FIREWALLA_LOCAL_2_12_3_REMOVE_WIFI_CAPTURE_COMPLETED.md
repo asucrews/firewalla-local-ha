@@ -69,3 +69,9 @@ V3. Live after install: a diagnostics download has no `wifi_capture` key; entity
   855 passed (HA 2026.2) and 1015 passed + 1 skipped (HA 2026.10.4), exactly
   the 2.12.1 numbers.
 - 2026-12-24: implementer T2 (version 2.12.3) done, STOP at CP1.
+
+## Done (2026-12-24)
+
+- CP1 approved (pre-review clean, review approved). PR #28 merged; release 2.12.3 tagged on the merge commit, zip same size as 2.12.1.
+- V3: 2.12.3 installed on the live instance. The installed component contains no capture code, so diagnostics have no `wifi_capture` key. Entity count 205, unchanged; no unavailable entities, and the unknown entities are the same as before install.
+- #26 closed. Next: switch telemetry #22.
