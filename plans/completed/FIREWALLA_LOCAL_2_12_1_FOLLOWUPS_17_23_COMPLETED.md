@@ -149,3 +149,10 @@ V3. Live, after the user installs 2.12.1: trackers and Switch Status unchanged a
   (Claude Opus). Follow-up: debug log for later reconcile failures in a
   streak (new issue).
 - 2026-12-24: CP1 pre-review round 1 (Sonnet): FIXES NEEDED, B1 blocking (restored wired flag lost on a second restart). Planner amended D3 to use extra restore data.
+
+## Done
+
+- 2026-12-24: merged (PR #25), released as 2.12.1 with the hand-built zip, installed through Marketplace.
+- V3 live: 205 Firewalla Local entities, all enabled, same set as before. The only unknown/unavailable entities are 11 that were already unknown before this release (SSID bands an SSID doesn't use, one AP port speed). No tracker publishes `switch_name: null`; wired trackers keep `is_wired: true`. The log check was not possible through the read-only API; no warning was reported by the user.
+- Restored wired presence takes effect from the second restart after install (by design, see D3 amendment).
+- Follow-ups: #24.
