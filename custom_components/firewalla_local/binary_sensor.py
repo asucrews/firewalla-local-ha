@@ -164,6 +164,8 @@ from .const import (
     TRANS_KEY_ENTITY_BINARY_SENSOR_AP_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_NETWORK,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SSID,
+    TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_HEALTH,
+    TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_PORT,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_STATUS,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SYSTEM_PORT,
     TRANS_KEY_ENTITY_BINARY_SENSOR_SYSTEM_STATUS,
@@ -175,6 +177,8 @@ from .const import (
     TRANS_KEY_PURPOSE_AP_STATUS,
     TRANS_KEY_PURPOSE_NETWORK,
     TRANS_KEY_PURPOSE_SSID,
+    TRANS_KEY_PURPOSE_SWITCH_HEALTH,
+    TRANS_KEY_PURPOSE_SWITCH_PORT,
     TRANS_KEY_PURPOSE_SWITCH_STATUS,
     TRANS_KEY_PURPOSE_SYSTEM_BOOT_STATUS,
     TRANS_KEY_PURPOSE_SYSTEM_PORT,
@@ -201,6 +205,8 @@ from .managers.wireless_manager import (
     FirewallaAccessPointPortLive,
     FirewallaSsidProfile,
     FirewallaStaConnection,
+    FirewallaSwitchLive,
+    FirewallaSwitchPortLive,
     FirewallaWirelessConnection,
 )
 from .models import (
@@ -253,6 +259,8 @@ async def async_setup_entry(
     added_ap_status: set[str] = set()
     added_ap_health: set[str] = set()
     added_ap_ports: set[tuple[str, str]] = set()
+    added_switch_health: set[str] = set()
+    added_switch_ports: set[tuple[str, str]] = set()
 
     def _collect_new_system_port_binary_sensors() -> list[BinarySensorEntity]:
         new_entities: list[BinarySensorEntity] = []
@@ -290,7 +298,30 @@ async def async_setup_entry(
                 )
         return new_entities
 
+    def _collect_new_switch_binary_sensors() -> list[BinarySensorEntity]:
+        new_entities: list[BinarySensorEntity] = []
+        for ap in wireless_manager.get_access_points():
+            if not wireless_manager.is_switch(ap.asset_id):
+                continue
+            if (live := wireless_manager.get_switch_live(ap.asset_id)) is None:
+                continue
+            if ap.asset_id not in added_switch_health:
+                added_switch_health.add(ap.asset_id)
+                new_entities.append(
+                    FirewallaSwitchHealthBinarySensor(entry, ap.asset_id)
+                )
+            for port_name in live.ports:
+                key = (ap.asset_id, port_name)
+                if key in added_switch_ports:
+                    continue
+                added_switch_ports.add(key)
+                new_entities.append(
+                    FirewallaSwitchPortBinarySensor(entry, ap.asset_id, port_name)
+                )
+        return new_entities
+
     ap_entities = _collect_new_ap_binary_sensors()
+    switch_entities = _collect_new_switch_binary_sensors()
 
     system_port_entities = _collect_new_system_port_binary_sensors()
 
@@ -303,6 +334,7 @@ async def async_setup_entry(
             *network_entities,
             *ssid_entities,
             *ap_entities,
+            *switch_entities,
             *[
                 FirewallaWatchedDeviceBinarySensor(entry, mac)
                 for mac in (
@@ -317,6 +349,7 @@ async def async_setup_entry(
         new_entities: list[BinarySensorEntity] = [
             *_collect_new_system_port_binary_sensors(),
             *_collect_new_ap_binary_sensors(),
+            *_collect_new_switch_binary_sensors(),
         ]
         if new_entities:
             async_add_entities(new_entities)
@@ -887,6 +920,116 @@ class FirewallaAccessPointPortBinarySensor(_FirewallaAccessPointBinarySensor):
                 port_live.link_state if port_live is not None else None
             ),
         }
+
+
+class _FirewallaSwitchBinarySensor(FirewallaEntity, BinarySensorEntity):
+    """Shared base for Firewalla switch binary sensors."""
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize one switch binary sensor."""
+        super().__init__(entry, entry.runtime_data.coordinator)
+        self._asset_id = asset_id
+
+    @property
+    def _ap(self) -> FirewallaAccessPoint | None:
+        """Return the current configured switch view for this sensor."""
+        return self.wireless_manager.get_access_point(self._asset_id)
+
+    @property
+    def _switch_live(self) -> FirewallaSwitchLive | None:
+        """Return the current live switch view for this sensor."""
+        return self.wireless_manager.get_switch_live(self._asset_id)
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return the switch device information for this sensor."""
+        ap = self._ap
+        return DeviceInfo(
+            identifiers={
+                self.integration_manager.build_ap_device_identifier(self._asset_id)
+            },
+            manufacturer=MANUFACTURER,
+            model=ap.model if ap is not None else None,
+            name=ap.name if ap is not None else None,
+            serial_number=self._asset_id,
+        )
+
+    @property
+    def available(self) -> bool:
+        """Return whether the switch is present in the runtime payload."""
+        return super().available and self._ap is not None
+
+
+class FirewallaSwitchHealthBinarySensor(_FirewallaSwitchBinarySensor):
+    """Expose one Firewalla switch health problem binary sensor."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_translation_key = TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_HEALTH
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str) -> None:
+        """Initialize one switch health binary sensor."""
+        super().__init__(entry, asset_id)
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"switch_{asset_id}_health",
+            suffix=ENTITY_SUFFIX_BINARY_SENSOR,
+        )
+
+    @property
+    def available(self) -> bool:
+        """Return whether the switch and its live health data are present."""
+        return super().available and self._switch_live is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True when the switch reports any health state other than Healthy."""
+        live = self._switch_live
+        if live is None or live.healthy is None:
+            return None
+        return live.healthy != "Healthy"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(TRANS_KEY_PURPOSE_SWITCH_HEALTH)
+
+
+class FirewallaSwitchPortBinarySensor(_FirewallaSwitchBinarySensor):
+    """Expose physical link connectivity for one Firewalla switch port."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_translation_key = TRANS_KEY_ENTITY_BINARY_SENSOR_SWITCH_PORT
+
+    def __init__(self, entry: FirewallaConfigEntry, asset_id: str, port: str) -> None:
+        """Initialize one switch Ethernet port binary sensor."""
+        super().__init__(entry, asset_id)
+        self._port = port
+        self._attr_translation_placeholders = {TRANS_PLACEHOLDER_PORT: port}
+        self._attr_unique_id = self.integration_manager.build_entity_unique_id(
+            object_id=f"switch_{asset_id}_port_{port}",
+            suffix=ENTITY_SUFFIX_BINARY_SENSOR,
+        )
+
+    @property
+    def _port_live(self) -> FirewallaSwitchPortLive | None:
+        """Return the current live port view for this switch port."""
+        live = self._switch_live
+        return live.ports.get(self._port) if live is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Return whether the switch, live data, and port are present."""
+        return super().available and self._port_live is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether this switch port reports link up."""
+        port_live = self._port_live
+        return port_live.link_up if port_live is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        """Return bounded metadata attributes."""
+        return self.build_state_attributes(TRANS_KEY_PURPOSE_SWITCH_PORT)
 
 
 class FirewallaNetworkBinarySensor(FirewallaEntity, BinarySensorEntity):

@@ -6,6 +6,12 @@
       },
       "ap_health": {
         "default": "mdi:heart-pulse"
+      },
+      "switch_health": {
+        "default": "mdi:heart-pulse"
+      },
+      "switch_port": {
+        "default": "mdi:ethernet"
       }
     },
     "sensor": {
@@ -143,6 +149,15 @@
       },
       "ap_free_storage": {
         "default": "mdi:harddisk"
+      },
+      "switch_cpu_usage": {
+        "default": "mdi:cpu-64-bit"
+      },
+      "switch_free_memory": {
+        "default": "mdi:memory"
+      },
+      "switch_port_speed": {
+        "default": "mdi:ethernet"
       },
       "ssid_clients": {
         "default": "mdi:account-multiple"

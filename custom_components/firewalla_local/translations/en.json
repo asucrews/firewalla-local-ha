@@ -495,6 +495,34 @@
           }
         }
       },
+      "switch_health": {
+        "name": "Health",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_switch_health": "Shows whether the Firewalla switch reports an unhealthy condition"
+            }
+          }
+        }
+      },
+      "switch_port": {
+        "name": "Port {port}",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_switch_port": "Shows whether this switch Ethernet port is currently connected"
+            }
+          }
+        }
+      },
       "switch_status": {
         "name": "Switch Status",
         "state_attributes": {
@@ -1796,6 +1824,48 @@
             "name": "Purpose",
             "state": {
               "purpose_ap_free_storage": "Shows the free overlayfs storage percentage reported by this access point"
+            }
+          }
+        }
+      },
+      "switch_cpu_usage": {
+        "name": "CPU usage",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_switch_cpu_usage": "Shows the current CPU usage reported by this switch"
+            }
+          }
+        }
+      },
+      "switch_free_memory": {
+        "name": "Free memory",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_switch_free_memory": "Shows the free memory percentage reported by this switch"
+            }
+          }
+        }
+      },
+      "switch_port_speed": {
+        "name": "Port {port} speed",
+        "state_attributes": {
+          "integration": {
+            "name": "Integration"
+          },
+          "purpose": {
+            "name": "Purpose",
+            "state": {
+              "purpose_switch_port_speed": "Shows the negotiated link speed for this switch Ethernet port"
             }
           }
         }
