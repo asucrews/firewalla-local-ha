@@ -736,9 +736,19 @@ def _redact_switch_info(value: Any, context: _RedactionContext) -> Any:
     return redacted
 
 
-def redact_runtime_init_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a best-effort redacted copy of the raw runtime init payload."""
-    context = _RedactionContext()
+def redact_runtime_init_payload(
+    payload: Mapping[str, Any],
+    *,
+    context: _RedactionContext | None = None,
+) -> dict[str, Any]:
+    """Return a best-effort redacted copy of the raw runtime init payload.
+
+    An explicit context shares one token registry across several redacted
+    sections (diagnostics uses one for the whole dump so MAC tokens match);
+    without one a fresh registry is used, as before.
+    """
+    if context is None:
+        context = _RedactionContext()
     redacted: dict[str, Any] = {}
     for key, value in payload.items():
         key_lower = key.lower()

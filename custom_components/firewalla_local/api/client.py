@@ -106,6 +106,12 @@ _FWAPC_OP_STATION_CONTROLS: Final = ("stationControls", "/config/stations")
 _FWAPC_OP_SWITCH_TOPOLOGY: Final = ("switchTopology", "/status/wired_station")
 _FWAPC_OP_SWITCH_INFO: Final = ("switchInfo", "/status/switch")
 _FWAPC_OP_COUNTRY: Final = ("fwapcCountry", "/config/country")
+# Wi-Fi status capture (diagnostics only, 2.12.2): one op per AP uid and per AP
+# group id, plus the two controller-wide endpoints. The per-uid/per-id result
+# keys are assembled into maps by async_get_wifi_capture_payload, so they never
+# reach diagnostics; only the four documented result keys do.
+_FWAPC_OP_SSID_STATUS: Final = ("ssidStatus", "/status/ssid")
+_FWAPC_OP_STATION_STATUS: Final = ("stationStatus", "/status/station")
 _RUNTIME_FWAPC_OPS: Final = (_FWAPC_OP_SWITCH_TOPOLOGY, _FWAPC_OP_SWITCH_INFO)
 _PAIRING_FWAPC_OPS: Final = (
     _FWAPC_OP_STATION_CONTROLS,
@@ -680,6 +686,54 @@ class FirewallaApiClient:
             target=DEFAULT_INIT_TARGET,
             log_level=log_level,
         )
+
+    async def async_get_wifi_capture_payload(
+        self,
+        *,
+        ap_uids: tuple[str, ...] = (),
+        group_ids: tuple[str, ...] = (),
+    ) -> dict[str, object]:
+        """Fetch the four FWAPC Wi-Fi status endpoints for a diagnostics capture.
+
+        Sends one init carrying only these ``fwapcOps`` (no host build, no
+        change to the runtime poll) and returns the four result keys
+        (``apLiveStats``, ``ssidStatus``, ``stationStatus``, ``apGroupStatus``),
+        with a missing key as ``None`` and a missing per-uid entry left out of
+        its map. Read-only GET ops only; never stored on the coordinator.
+        """
+        ops: list[tuple[str, str]] = [
+            (f"apLiveStats_{uid}", f"/status/ap/{uid}/live_stats") for uid in ap_uids
+        ]
+        ops.append(_FWAPC_OP_SSID_STATUS)
+        ops.append(_FWAPC_OP_STATION_STATUS)
+        ops.extend(
+            (f"apGroupStatus_{group_id}", f"/status/group/{group_id}")
+            for group_id in group_ids
+        )
+        payload = await self._async_send_local_message(
+            message_type=_INIT_MESSAGE_TYPE,
+            data={
+                _PAIRING_COMMAND_TIMEOUT_KEY: _PAIRING_TIMEOUT_SECONDS,
+                _PAIRING_FWAPC_OPS_KEY: _build_fwapc_ops(tuple(ops)),
+            },
+            target=DEFAULT_INIT_TARGET,
+        )
+        ap_live_stats: dict[str, object] = {}
+        for uid in ap_uids:
+            result = payload.get(f"apLiveStats_{uid}")
+            if result is not None:
+                ap_live_stats[uid] = result
+        ap_group_status: dict[str, object] = {}
+        for group_id in group_ids:
+            result = payload.get(f"apGroupStatus_{group_id}")
+            if result is not None:
+                ap_group_status[group_id] = result
+        return {
+            "apLiveStats": ap_live_stats,
+            "ssidStatus": payload.get("ssidStatus"),
+            "stationStatus": payload.get("stationStatus"),
+            "apGroupStatus": ap_group_status,
+        }
 
     async def async_get_alarms(
         self, *, limit: int, offset: int = 0

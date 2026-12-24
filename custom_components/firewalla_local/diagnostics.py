@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Final
+from datetime import UTC, datetime
+from typing import Any, Final
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
@@ -20,7 +21,10 @@ from .const import (
     CONF_WATCHED_USERS,
 )
 from .coordinator import FirewallaConfigEntry
-from .helpers.init_payload_redaction import redact_runtime_init_payload
+from .helpers.init_payload_redaction import (
+    _RedactionContext,
+    redact_runtime_init_payload,
+)
 from .helpers.snapshot_redaction import redact_runtime_snapshot
 
 TO_REDACT: Final = {
@@ -41,11 +45,99 @@ TO_REDACT_OPTIONS: Final = TO_REDACT | {
 }
 
 
+# The diagnostics download carries only these four FWAPC Wi-Fi status sources,
+# fetched with one init that holds just their ops (D1). The label records which
+# request form produced the capture, so V3 can tell them apart.
+_WIFI_CAPTURE_REQUEST_FORM: Final = "fwapcOps-only"
+
+
+def _wifi_capture_ap_uids(coordinator: object) -> tuple[str, ...]:
+    """Return the asset ids to probe with per-AP live_stats ops.
+
+    Only real APs, never switches (2.6.1 lesson): the wireless manager already
+    knows which is which.
+    """
+    manager = getattr(coordinator, "wireless_manager", None)
+    if manager is None:
+        return ()
+    return tuple(
+        ap.asset_id
+        for ap in manager.get_access_points()
+        if manager.is_access_point(ap.asset_id)
+    )
+
+
+def _wifi_capture_group_ids(last_init_payload: object) -> tuple[str, ...]:
+    """Return the AP group ids to probe with per-group status ops.
+
+    No group field is documented anywhere in the repo yet; the presumed home is
+    the ``groups`` mapping in the AP controller config. No ids means no group
+    op (D2); V3 confirms the location against a live dump.
+    """
+    if not isinstance(last_init_payload, dict):
+        return ()
+    network_config = last_init_payload.get("networkConfig")
+    if not isinstance(network_config, dict):
+        return ()
+    apc = network_config.get("apc")
+    if not isinstance(apc, dict):
+        return ()
+    groups = apc.get("groups")
+    if not isinstance(groups, dict):
+        return ()
+    return tuple(
+        group_id for group_id in groups if isinstance(group_id, str) and group_id
+    )
+
+
+async def _async_wifi_capture_section(
+    coordinator: object,
+    client: Any,
+    context: _RedactionContext,
+) -> dict[str, object]:
+    """Fetch and redact the four FWAPC Wi-Fi status endpoints.
+
+    Never raises: any failure leaves ``{"error": "<exception class name>"}``
+    (D1), so a slow or refusing FWAPC service cannot break the download.
+    """
+    try:
+        group_ids = _wifi_capture_group_ids(
+            getattr(coordinator, "last_init_payload", None)
+        )
+        raw = await client.async_get_wifi_capture_payload(
+            ap_uids=_wifi_capture_ap_uids(coordinator),
+            group_ids=group_ids,
+        )
+        # T1 redacts with the shared-context generic pass; T2 replaces this
+        # with the D4 default-deny wifi redaction.
+        redacted = redact_runtime_init_payload(raw, context=context)
+        fetched = datetime.now(UTC)
+        section: dict[str, object] = {
+            # The time contract needs both forms: ISO to read, epoch to compute.
+            "fetched_at": fetched.isoformat(),
+            "fetched_at_timestamp": fetched.timestamp(),
+            "request": _WIFI_CAPTURE_REQUEST_FORM,
+            **redacted,
+        }
+        if not group_ids:
+            section["apGroupStatus"] = {"skipped": "no group ids"}
+        return section
+    except Exception as err:  # diagnostics must never fail because of the capture
+        return {"error": type(err).__name__}
+
+
 async def async_get_config_entry_diagnostics(
     _hass: HomeAssistant, entry: FirewallaConfigEntry
 ) -> dict[str, object]:
     """Return diagnostics for a config entry."""
     coordinator = entry.runtime_data.coordinator
+    # One token registry for the whole dump, so a station's token in the wifi
+    # capture equals its staInfo token in the init payload (D4).
+    context = _RedactionContext()
+    client = getattr(coordinator, "client", None)
+    wifi_capture: dict[str, object] | None = None
+    if client is not None:
+        wifi_capture = await _async_wifi_capture_section(coordinator, client, context)
     return {
         "entry_data": async_redact_data(dict(entry.data), TO_REDACT),
         "entry_options": async_redact_data(dict(entry.options), TO_REDACT_OPTIONS),
@@ -58,8 +150,9 @@ async def async_get_config_entry_diagnostics(
             else None
         ),
         "runtime_init_payload": (
-            redact_runtime_init_payload(coordinator.last_init_payload)
+            redact_runtime_init_payload(coordinator.last_init_payload, context=context)
             if coordinator.last_init_payload is not None
             else None
         ),
+        "wifi_capture": wifi_capture,
     }

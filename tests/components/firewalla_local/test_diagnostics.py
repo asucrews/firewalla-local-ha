@@ -657,3 +657,150 @@ def test_the_verbatim_field_list_is_not_stale() -> None:
 
     renamed = sorted(_SNAPSHOT_FIELDS_PUBLISHED_VERBATIM - known)
     assert renamed == [], f"declared verbatim but no longer in the snapshot: {renamed}"
+
+
+def _wifi_coordinator(
+    *,
+    capture_result: Any = None,
+    capture_error: BaseException | None = None,
+    ap_asset_ids: tuple[str, ...] = ("ap-uid-1",),
+    switch_asset_ids: tuple[str, ...] = ("sw-uid-1",),
+    group_ids: tuple[str, ...] = (),
+) -> SimpleNamespace:
+    """Return a coordinator namespace with a faked client and manager."""
+    from unittest.mock import AsyncMock
+
+    if capture_error is not None:
+        client = SimpleNamespace(
+            async_get_wifi_capture_payload=AsyncMock(side_effect=capture_error)
+        )
+    else:
+        client = SimpleNamespace(
+            async_get_wifi_capture_payload=AsyncMock(return_value=capture_result)
+        )
+    access_points = tuple(
+        SimpleNamespace(asset_id=asset_id)
+        for asset_id in (*ap_asset_ids, *switch_asset_ids)
+    )
+    real_aps = frozenset(ap_asset_ids)
+    wireless_manager = SimpleNamespace(
+        get_access_points=lambda: access_points,
+        is_access_point=lambda asset_id: asset_id in real_aps,
+    )
+    groups = {group_id: {"name": "Group"} for group_id in group_ids}
+    return SimpleNamespace(
+        data=None,
+        last_init_payload={"networkConfig": {"apc": {"assets": {}, "groups": groups}}},
+        client=client,
+        wireless_manager=wireless_manager,
+    )
+
+
+def _wifi_entry(coordinator: SimpleNamespace) -> SimpleNamespace:
+    """Return a config-entry namespace around a faked coordinator."""
+    return cast(
+        FirewallaConfigEntry,
+        SimpleNamespace(
+            domain=DOMAIN,
+            title="Firewalla",
+            data={CONF_LICENSE: "license-123"},
+            options={},
+            runtime_data=SimpleNamespace(coordinator=coordinator),
+        ),
+    )
+
+
+async def test_diagnostics_wifi_capture_success_probes_only_real_aps(
+    hass: HomeAssistant,
+) -> None:
+    """Test the capture fetches per-AP live_stats and skips the group op."""
+    coordinator = _wifi_coordinator(
+        capture_result={
+            "apLiveStats": {"ap-uid-1": {"sta": ["02:00:00:00:00:01"]}},
+            "ssidStatus": {"ssids": []},
+            "stationStatus": {"stations": []},
+            "apGroupStatus": {},
+        }
+    )
+    diagnostics = await async_get_config_entry_diagnostics(
+        hass, _wifi_entry(coordinator)
+    )
+
+    client = coordinator.client
+    assert client.async_get_wifi_capture_payload.await_count == 1
+    call_kwargs = client.async_get_wifi_capture_payload.await_args.kwargs
+    # The switch asset never gets a live_stats op (2.6.1 lesson).
+    assert call_kwargs == {"ap_uids": ("ap-uid-1",), "group_ids": ()}
+
+    section = cast(dict[str, Any], diagnostics["wifi_capture"])
+    assert section["request"] == "fwapcOps-only"
+    assert section["fetched_at"] is not None
+    assert section["fetched_at_timestamp"] is not None
+    # No group ids on this box, so no group op went out (D2).
+    assert section["apGroupStatus"] == {"skipped": "no group ids"}
+    # MACs are already tokens in the T1 generic pass and stay tokens in T2.
+    assert section["apLiveStats"] == {"ap-uid-1": {"sta": ["**REDACTED_MAC_1**"]}}
+    assert section["ssidStatus"] == {"ssids": []}
+    # The rest of the dump is untouched by the capture.
+    assert diagnostics["runtime_init_payload"] is not None
+
+
+async def test_diagnostics_wifi_capture_timeout_leaves_error(
+    hass: HomeAssistant,
+) -> None:
+    """Test a hanging FWAPC service cannot break the diagnostics download."""
+    coordinator = _wifi_coordinator(capture_error=TimeoutError("timed out"))
+    diagnostics = await async_get_config_entry_diagnostics(
+        hass, _wifi_entry(coordinator)
+    )
+
+    assert diagnostics["wifi_capture"] == {"error": "TimeoutError"}
+    assert diagnostics["runtime_init_payload"] is not None
+    assert diagnostics["entry_data"][CONF_LICENSE] == "**REDACTED**"
+
+
+async def test_diagnostics_wifi_capture_missing_keys_are_null(
+    hass: HomeAssistant,
+) -> None:
+    """Test a thin box answer renders as per-key nulls, not a failure."""
+    coordinator = _wifi_coordinator(
+        capture_result={
+            "apLiveStats": {},
+            "ssidStatus": None,
+            "stationStatus": None,
+            "apGroupStatus": {},
+        }
+    )
+    diagnostics = await async_get_config_entry_diagnostics(
+        hass, _wifi_entry(coordinator)
+    )
+
+    section = cast(dict[str, Any], diagnostics["wifi_capture"])
+    assert section["request"] == "fwapcOps-only"
+    assert section["apLiveStats"] == {}
+    assert section["ssidStatus"] is None
+    assert section["stationStatus"] is None
+    assert section["apGroupStatus"] == {"skipped": "no group ids"}
+
+
+async def test_diagnostics_wifi_capture_with_group_ids_keeps_group_map(
+    hass: HomeAssistant,
+) -> None:
+    """Test group ids from apc.groups each get a group status op (D2)."""
+    coordinator = _wifi_coordinator(
+        capture_result={
+            "apLiveStats": {},
+            "ssidStatus": None,
+            "stationStatus": None,
+            "apGroupStatus": {"g1": {"aps": ["ap-uid-1"]}},
+        },
+        group_ids=("g1",),
+    )
+    diagnostics = await async_get_config_entry_diagnostics(
+        hass, _wifi_entry(coordinator)
+    )
+
+    call_kwargs = coordinator.client.async_get_wifi_capture_payload.await_args.kwargs
+    assert call_kwargs["group_ids"] == ("g1",)
+    section = cast(dict[str, Any], diagnostics["wifi_capture"])
+    assert section["apGroupStatus"] == {"g1": {"aps": ["ap-uid-1"]}}

@@ -3240,3 +3240,139 @@ async def test_a_malformed_flow_page_raises_rather_than_returning_nothing(
                 target="31",
                 count=300,
             )
+
+
+@pytest.mark.asyncio
+async def test_wifi_capture_payload_sends_one_op_per_ap_uid_and_group() -> None:
+    """Test the diagnostics capture sends live_stats per AP and group ops."""
+    async with ClientSession() as session:
+        client = FirewallaApiClient(
+            session=session,
+            host="192.168.200.1",
+            gid="gid-123",
+            eid="eid-123",
+            aid="aid-123",
+            symmetric_key=TEST_SYMMETRIC_KEY,
+            device_name="Home Assistant",
+        )
+        box_payload = {
+            "apLiveStats_ap-uid-1": {"radios": []},
+            "apLiveStats_ap-uid-2": {"radios": []},
+            "ssidStatus": {"ssids": []},
+            "stationStatus": {"stations": []},
+            "apGroupStatus_g1": {"aps": []},
+        }
+        with patch.object(
+            client,
+            "_async_send_local_message",
+            AsyncMock(return_value=box_payload),
+        ) as mock_send:
+            result = await client.async_get_wifi_capture_payload(
+                ap_uids=("ap-uid-1", "ap-uid-2"),
+                group_ids=("g1",),
+            )
+
+    assert mock_send.await_count == 1
+    kwargs = mock_send.await_args_list[0].kwargs
+    assert kwargs["message_type"] == "init"
+    assert kwargs["target"] == "0.0.0.0"
+    # The capture rides alone: no host build, just the timeout and its ops.
+    assert kwargs["data"]["COMMAND_TIMEOUT"] == 15
+    assert [(op["key"], op["path"]) for op in kwargs["data"]["fwapcOps"]] == [
+        ("apLiveStats_ap-uid-1", "/status/ap/ap-uid-1/live_stats"),
+        ("apLiveStats_ap-uid-2", "/status/ap/ap-uid-2/live_stats"),
+        ("ssidStatus", "/status/ssid"),
+        ("stationStatus", "/status/station"),
+        ("apGroupStatus_g1", "/status/group/g1"),
+    ]
+    # Per-uid keys are assembled into the documented maps.
+    assert result == {
+        "apLiveStats": {
+            "ap-uid-1": {"radios": []},
+            "ap-uid-2": {"radios": []},
+        },
+        "ssidStatus": {"ssids": []},
+        "stationStatus": {"stations": []},
+        "apGroupStatus": {"g1": {"aps": []}},
+    }
+
+
+@pytest.mark.asyncio
+async def test_wifi_capture_payload_missing_keys_are_null() -> None:
+    """Test a thin box answer leaves nulls, so diagnostics still renders."""
+    async with ClientSession() as session:
+        client = FirewallaApiClient(
+            session=session,
+            host="192.168.200.1",
+            gid="gid-123",
+            eid="eid-123",
+            aid="aid-123",
+            symmetric_key=TEST_SYMMETRIC_KEY,
+            device_name="Home Assistant",
+        )
+        with patch.object(
+            client,
+            "_async_send_local_message",
+            AsyncMock(return_value={}),
+        ) as mock_send:
+            result = await client.async_get_wifi_capture_payload(
+                ap_uids=("ap-uid-1",),
+                group_ids=("g1",),
+            )
+
+    sent_paths = [
+        op["path"] for op in mock_send.await_args_list[0].kwargs["data"]["fwapcOps"]
+    ]
+    assert sent_paths == [
+        "/status/ap/ap-uid-1/live_stats",
+        "/status/ssid",
+        "/status/station",
+        "/status/group/g1",
+    ]
+    assert result == {
+        "apLiveStats": {},
+        "ssidStatus": None,
+        "stationStatus": None,
+        "apGroupStatus": {},
+    }
+
+
+@pytest.mark.asyncio
+async def test_wifi_capture_payload_without_ids_sends_only_shared_ops() -> None:
+    """Test no group ids means no group op, and no APs means no live_stats."""
+    async with ClientSession() as session:
+        client = FirewallaApiClient(
+            session=session,
+            host="192.168.200.1",
+            gid="gid-123",
+            eid="eid-123",
+            aid="aid-123",
+            symmetric_key=TEST_SYMMETRIC_KEY,
+            device_name="Home Assistant",
+        )
+        with patch.object(
+            client,
+            "_async_send_local_message",
+            AsyncMock(return_value={"ssidStatus": {"ssids": []}}),
+        ) as mock_send:
+            result = await client.async_get_wifi_capture_payload()
+
+    assert [
+        (op["key"], op["path"])
+        for op in mock_send.await_args_list[0].kwargs["data"]["fwapcOps"]
+    ] == [
+        ("ssidStatus", "/status/ssid"),
+        ("stationStatus", "/status/station"),
+    ]
+    assert result["apLiveStats"] == {}
+    assert result["apGroupStatus"] == {}
+
+
+def test_runtime_fwapc_ops_unchanged_by_wifi_capture() -> None:
+    """Test the normal poll still sends only the two wired-topology ops."""
+    from custom_components.firewalla_local.api.client import _RUNTIME_FWAPC_OPS
+
+    assert _RUNTIME_FWAPC_OPS == (
+        ("switchTopology", "/status/wired_station"),
+        ("switchInfo", "/status/switch"),
+    )
