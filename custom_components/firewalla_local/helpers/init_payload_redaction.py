@@ -183,6 +183,97 @@ _SWITCH_FIRMWARE_PARTITION_SPEC: Final = _AllowlistSpec(
 )
 
 
+# Keys whose short, charset-bound values name no household data (D4). Anything
+# else -- ssid, name, hostname, ip, sn, serial, keys, hashes -- is redacted.
+_WIFI_CAPTURE_ENUM_KEYS: Final = frozenset(
+    {
+        "band",
+        "type",
+        "mode",
+        "state",
+        "status",
+        "role",
+        "phymode",
+        "standard",
+        "security",
+        "encryption",
+        "width",
+        "bandwidth",
+        "channel",
+        "radio",
+        "intf",
+        "connectiontype",
+    }
+)
+
+# An enum value is at most 32 characters of letters, digits and radio-ish
+# punctuation. Anything longer or stranger is free text until proven otherwise.
+_WIFI_CAPTURE_ALLOWED_VALUE_RE: Final = re.compile(r"[A-Za-z0-9 ._:/+-]{1,32}\Z")
+
+
+def _redact_wifi_value(value: Any, key_lower: str, context: _RedactionContext) -> Any:
+    """Redact one wifi-capture value with default deny (D4)."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if _MAC_RE.fullmatch(stripped) is not None:
+            return context.token_for("MAC", stripped)
+        if (
+            _IPV4_RE.fullmatch(stripped) is not None
+            or _IPV6_RE.fullmatch(stripped) is not None
+        ):
+            return _REDACTED
+        if key_lower in _WIFI_CAPTURE_ENUM_KEYS and (
+            _WIFI_CAPTURE_ALLOWED_VALUE_RE.fullmatch(value) is not None
+        ):
+            # Scrubbed, not kept blind: an allowed shape carrying a pattern
+            # (for example a dotted local domain) still loses the pattern.
+            return _redact_scalar(value, context)
+        return _REDACTED
+    if isinstance(value, Mapping):
+        return {
+            _redact_key(item_key, context): _redact_wifi_value(
+                item_value,
+                item_key.lower() if isinstance(item_key, str) else "",
+                context,
+            )
+            for item_key, item_value in value.items()
+        }
+    if isinstance(value, list):
+        # Lists keep their length; each item is judged on its own shape.
+        return [_redact_wifi_value(item, key_lower, context) for item in value]
+    return _REDACTED
+
+
+def redact_wifi_capture(
+    capture: Mapping[str, Any],
+    *,
+    context: _RedactionContext | None = None,
+) -> dict[str, Any]:
+    """Redact a diagnostics wifi capture with default deny (D4).
+
+    Shares the dump's context, so a station's token here equals its ``staInfo``
+    token in the init payload and an AP's uid token equals its asset token.
+    Unknown top-level keys keep their name but lose their value, so a future
+    client key still shows up in a dump without leaking.
+    """
+    if context is None:
+        context = _RedactionContext()
+    return {
+        _redact_key(key, context): (
+            _redact_wifi_value(
+                value, key.lower() if isinstance(key, str) else "", context
+            )
+            if isinstance(key, str)
+            and key.lower()
+            in ("aplivestats", "ssidstatus", "stationstatus", "apgroupstatus")
+            else _REDACTED
+        )
+        for key, value in capture.items()
+    }
+
+
 def _redact_firmware_info(value: Any, context: _RedactionContext) -> Any:
     """Redact switchInfo.firmwareInfo partitions while keeping version/size/times."""
     if value is None:

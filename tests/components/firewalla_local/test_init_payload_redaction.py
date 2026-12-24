@@ -1096,3 +1096,147 @@ def test_redact_errors_strings_fully_redacted_d4() -> None:
         "switch poll failed for branch office",
     ):
         assert secret not in serialized
+
+
+def test_redact_wifi_capture_default_deny() -> None:
+    """Test the wifi capture keeps enums and numbers but no household data.
+
+    Fixture MACs come from the documentation range and IPs from TEST-NET-1,
+    so no real household value ever appears here.
+    """
+    from custom_components.firewalla_local.helpers.init_payload_redaction import (
+        redact_wifi_capture,
+    )
+
+    capture = {
+        "apLiveStats": {
+            "ap-uid-1": {
+                "ssid": "MyHomeWiFi",
+                "band": "5g",
+                "channel": 36,
+                "name": "Kaden Phone",
+                "hostname": "kaden-phone",
+                "ip": "192.0.2.5",
+                "ip6": "2001:0db8:0000:0000:0000:0000:0000:0001",
+                "mac": "02:00:00:00:00:01",
+                "notes": "x" * 33,
+                "online": True,
+                "rssi": -62,
+                "lastSeen": None,
+            }
+        },
+        "ssidStatus": {"ssids": [{"ssid": "MyHomeWiFi", "band": "6g"}]},
+        "stationStatus": {
+            "stations": [
+                {
+                    "mac": "02:00:00:00:00:02",
+                    "ip": "192.0.2.6",
+                    "hostname": "guest-laptop",
+                }
+            ]
+        },
+        "apGroupStatus": {"g1": {"state": "active", "serial": "ABC123"}},
+        "futureKey": {"anything": "goes"},
+    }
+
+    redacted = redact_wifi_capture(capture)
+    serialized = json.dumps(redacted)
+
+    for leaked in (
+        "MyHomeWiFi",
+        "Kaden Phone",
+        "kaden-phone",
+        "guest-laptop",
+        "192.0.2.5",
+        "192.0.2.6",
+        "2001:0db8:0000:0000:0000:0000:0000:0001",
+        "02:00:00:00:00:01",
+        "02:00:00:00:00:02",
+        "ABC123",
+        "x" * 33,
+        "goes",
+    ):
+        assert leaked not in serialized
+
+    ap = redacted["apLiveStats"]["ap-uid-1"]
+    # Enum values, numbers, bools and nulls survive; everything else does not.
+    assert ap["band"] == "5g"
+    assert ap["channel"] == 36
+    assert ap["online"] is True
+    assert ap["rssi"] == -62
+    assert ap["lastSeen"] is None
+    assert ap["mac"] == "**REDACTED_MAC_1**"
+    assert ap["ssid"] == "**REDACTED**"
+    # Lists keep their length.
+    assert len(redacted["ssidStatus"]["ssids"]) == 1
+    assert redacted["ssidStatus"]["ssids"][0]["band"] == "6g"
+    station = redacted["stationStatus"]["stations"][0]
+    assert station["mac"] == "**REDACTED_MAC_2**"
+    # Unknown top-level keys keep their name but lose their value.
+    assert redacted["futureKey"] == "**REDACTED**"
+
+
+def test_redact_wifi_capture_enum_boundary_and_charset() -> None:
+    """Test the enum allowlist keeps only short charset-bound values."""
+    from custom_components.firewalla_local.helpers.init_payload_redaction import (
+        redact_wifi_capture,
+    )
+
+    capture = {
+        "ssidStatus": {
+            "exactly32": "a" * 32,
+            "tooLong": "a" * 33,
+            "badChars": "a,b",
+        },
+        "stationStatus": {
+            "band": "5g",
+            "Band": "6g",
+            "ssid": "5g",
+        },
+    }
+
+    redacted = redact_wifi_capture(capture)
+    status = redacted["ssidStatus"]
+    # None of these keys is in the enum allowlist, so every value is denied.
+    assert status == {
+        "exactly32": "**REDACTED**",
+        "tooLong": "**REDACTED**",
+        "badChars": "**REDACTED**",
+    }
+    station = redacted["stationStatus"]
+    assert station["band"] == "5g"
+    assert station["Band"] == "6g"
+    assert station["ssid"] == "**REDACTED**"
+
+
+def test_redact_wifi_capture_shares_mac_tokens_with_init_payload() -> None:
+    """Test one dump registry ties capture tokens to the init payload tokens."""
+    from custom_components.firewalla_local.helpers import init_payload_redaction
+
+    context = init_payload_redaction._RedactionContext()
+    init = init_payload_redaction.redact_runtime_init_payload(
+        {"hosts": [{"mac": "02:00:00:00:00:01"}]},
+        context=context,
+    )
+    wifi = init_payload_redaction.redact_wifi_capture(
+        {
+            "stationStatus": {
+                "stations": [
+                    {"mac": "02:00:00:00:00:01"},
+                    {"mac": "02-00-00-00-00-01"},
+                ]
+            },
+            "apLiveStats": {"02:00:00:00:00:01": {"band": "5g"}},
+        },
+        context=context,
+    )
+
+    host_token = init["hosts"][0]["mac"]
+    stations = wifi["stationStatus"]["stations"]
+    # Colon and dash spellings of one MAC are the same token, and it equals
+    # the host record's token in the same dump.
+    assert stations[0]["mac"] == host_token
+    assert stations[1]["mac"] == host_token
+    # A MAC used as a dict key tokenizes to the same token; opaque uid keys
+    # are kept as-is.
+    assert list(wifi["apLiveStats"]) == [host_token]

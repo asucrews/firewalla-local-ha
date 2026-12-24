@@ -792,7 +792,7 @@ async def test_diagnostics_wifi_capture_with_group_ids_keeps_group_map(
             "apLiveStats": {},
             "ssidStatus": None,
             "stationStatus": None,
-            "apGroupStatus": {"g1": {"aps": ["ap-uid-1"]}},
+            "apGroupStatus": {"g1": {"band": "5g", "aps": ["ap-uid-1"]}},
         },
         group_ids=("g1",),
     )
@@ -803,4 +803,5 @@ async def test_diagnostics_wifi_capture_with_group_ids_keeps_group_map(
     call_kwargs = coordinator.client.async_get_wifi_capture_payload.await_args.kwargs
     assert call_kwargs["group_ids"] == ("g1",)
     section = cast(dict[str, Any], diagnostics["wifi_capture"])
-    assert section["apGroupStatus"] == {"g1": {"aps": ["ap-uid-1"]}}
+    # Default deny (D4): the enum value survives, the opaque uid does not.
+    assert section["apGroupStatus"] == {"g1": {"band": "5g", "aps": ["**REDACTED**"]}}

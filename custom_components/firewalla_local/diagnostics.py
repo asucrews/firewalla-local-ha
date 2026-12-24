@@ -24,6 +24,7 @@ from .coordinator import FirewallaConfigEntry
 from .helpers.init_payload_redaction import (
     _RedactionContext,
     redact_runtime_init_payload,
+    redact_wifi_capture,
 )
 from .helpers.snapshot_redaction import redact_runtime_snapshot
 
@@ -108,9 +109,8 @@ async def _async_wifi_capture_section(
             ap_uids=_wifi_capture_ap_uids(coordinator),
             group_ids=group_ids,
         )
-        # T1 redacts with the shared-context generic pass; T2 replaces this
-        # with the D4 default-deny wifi redaction.
-        redacted = redact_runtime_init_payload(raw, context=context)
+        # Default deny (D4), sharing the dump's token registry (D4).
+        redacted = redact_wifi_capture(raw, context=context)
         fetched = datetime.now(UTC)
         section: dict[str, object] = {
             # The time contract needs both forms: ISO to read, epoch to compute.
