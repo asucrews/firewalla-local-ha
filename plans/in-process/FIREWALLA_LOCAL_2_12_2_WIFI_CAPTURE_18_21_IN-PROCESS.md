@@ -1,0 +1,100 @@
+# Firewalla Local 2.12.2: capture the FWAPC Wi-Fi status endpoints (#18–#21)
+
+Branch `feat/2-12-2-wifi-capture`, cut from `main` `5b38dc6` (2.12.1). This integration is read-only.
+No unique ID, entity ID, entity, option or default may change. Public repo: generic text only.
+
+## Goal and scope
+
+User order (2026-12-24): follow-ups (2.12.1, done) → Wi-Fi → switch telemetry (#22).
+
+This release only **captures** four FWAPC read endpoints so the next release (2.13.0) can decide entities
+from real data, the same two-step approach as 2.11.1 → 2.12.0 for the wired topology:
+
+| Issue | Endpoint | Result key |
+|---|---|---|
+| #18 | `GET /status/ap/<uid>/live_stats`, one per AP uid | `apLiveStats` (map uid → payload) |
+| #19 | `GET /status/ssid` | `ssidStatus` |
+| #20 | `GET /status/station` | `stationStatus` |
+| #21 | `GET /status/group/<id>`, one per AP group id | `apGroupStatus` (map id → payload) |
+
+Out of scope: any new entity or attribute, `/status/station/<mac>`, #10 (but the capture should show
+whether live stats carry a per-radio utilization to compare with `channelUtilization`), #22.
+
+## Decisions
+
+D1. **Fetch at diagnostics download only. User decision 2026-12-24.** Normal polls do not change and send
+    nothing new. `async_get_config_entry_diagnostics` calls a new client method that sends one request
+    with only these `fwapcOps` (same GET-op shape as `_build_fwapc_ops`) and returns the result keys.
+    Prefer a request that carries only the ops; if the box only answers `fwapcOps` inside a full
+    `init`, use `init` and keep only the four result keys. Record which one worked in Payload facts.
+    Timeout: the existing pairing timeout (15 s). Any failure (timeout, error, missing key) never breaks
+    diagnostics: the section then holds `{"error": "<exception class name>"}` or per-key `null`.
+D2. **Ids.** AP uids: the AP asset ids the wireless manager already knows (`get_access_points()`, only
+    real APs, not switches). Group ids: from the last init payload's AP controller config
+    (`networkConfig.apc`); the implementer finds the field. If no group id exists, send no group op and
+    record `apGroupStatus: {"skipped": "no group ids"}`.
+D3. **Output.** A new top-level diagnostics key `wifi_capture` with `fetched_at` (UTC ISO), `request`
+    (`"fwapcOps-only"` or `"init"`), and the four redacted results. Nothing is stored on the coordinator.
+D4. **Redaction: default deny, shape kept.** A new function in `helpers/init_payload_redaction.py`, sharing
+    the dump's `_RedactionContext` so MAC tokens match the rest of the file (so a station's token equals
+    its `staInfo` token and an AP's uid token equals its asset token):
+    - dict keys: `_redact_key` (MAC keys become tokens; other keys kept);
+    - numbers, bools, null: kept;
+    - MAC-shaped strings: consistent MAC token; IPv4-shaped strings: redacted;
+    - other strings: kept only when the key is in a small enum allowlist (`band`, `type`, `mode`,
+      `state`, `status`, `role`, `phyMode`, `standard`, `security`, `encryption`, `width`, `bandwidth`,
+      `channel`, `radio`, `intf` and similar non-identifying fields the implementer finds) **and** the
+      value is at most 32 characters of `[A-Za-z0-9 ._:/+-]`; everything else becomes `**REDACTED**`.
+      Never keep `ssid`, `name`, `hostname`, `ip`, `sn`, `serial`, keys or hashes.
+    - Lists keep their length.
+    Add tests with synthetic payloads (fixture MACs `02:00:00:…`, IPs `192.0.2.x`) proving names, SSIDs,
+    IPs and free text do not survive and that tokens match the main dump.
+D5. **No #10 change.** Utilization meaning stays open; the capture is evidence only.
+D6. **Version 2.12.2** (patch: diagnostics only) in `manifest.json` and `pyproject.toml`. Release notes in
+    the GitHub release body. USER_GUIDE: one line in the diagnostics section saying the download also
+    fetches these four Wi-Fi status sources, redacted, and takes up to 15 s longer.
+
+## Allowed visible changes
+
+- Diagnostics downloads gain a `wifi_capture` section and may take up to about 15 s longer.
+- Nothing else: entities, attributes, polls and options are unchanged.
+
+## Verification
+
+V1. `ruff check`, `ruff format --check`, mypy (`/tmp/claude-1000/fw-venv-314`), pytest on both venvs
+    (`/tmp/claude-1000/fw-venv` HA 2026.2, `/tmp/claude-1000/fw-venv-314` HA 2026.10.4). Baseline first on
+    `5b38dc6` (expect 855 and 1015 + 1 skipped).
+V2. New tests: the ops sent (paths, one per AP uid, group skip), diagnostics with success, with a timeout,
+    and with missing keys; the redaction tests in D4; normal runtime poll ops unchanged (`_RUNTIME_FWAPC_OPS`
+    untouched).
+V3. Live, after install: the user downloads diagnostics twice, 1–2 minutes apart, and gives the files to
+    the coordinator (kept outside the repo). The coordinator records the shapes in Payload facts below and
+    scans both files for any name, SSID, IP or real MAC.
+
+## Tasks in order
+
+- T1 client method + diagnostics section (D1–D3) with tests.
+- T2 redaction (D4) with tests.
+- T3 docs line, version (D6), Review log.
+
+## Checkpoints
+
+- CP1 after T3: pre-review Sonnet (medium), review Claude Opus (Codex out of credits).
+- After release + V3: the coordinator writes Payload facts and plans 2.13.0 (entities), with the user.
+
+## Gotchas
+
+- Read-only: GET ops only. Never send a `set`/`cmd`.
+- Don't add these ops to `_RUNTIME_FWAPC_OPS` or `_PAIRING_FWAPC_OPS`.
+- Switches are in the AP asset list on this box (2.6.1 lesson): use only real APs for live_stats.
+- Vocabulary rule: published keys say "host", never "device" (diagnostics keys included if the vocabulary
+  test covers them).
+- Work only in this worktree (`/tmp/fw-2122`); never edit the shared checkout.
+
+## Payload facts
+
+(Filled in after V3.)
+
+## Review log
+
+- 2026-12-24: plan written; user chose D1 (fetch at diagnostics download).
