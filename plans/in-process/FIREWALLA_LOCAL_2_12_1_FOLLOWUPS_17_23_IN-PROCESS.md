@@ -102,3 +102,24 @@ V3. Live, after the user installs 2.12.1: trackers and Switch Status unchanged a
 ## Review log
 
 - 2026-12-24: plan written.
+- 2026-12-24: T1-T4 implemented, CP1 reached (T1 7f6f5ad, T2 09a629b,
+  T3 9a2b997, T4 this commit). V1 on head: `ruff check` pass,
+  `ruff format --check` 174 files formatted, mypy clean (49 files),
+  pytest `/tmp/claude-1000/fw-venv` (HA 2026.2) 854 passed and
+  `/tmp/claude-1000/fw-venv-314` (HA 2026.10.4) 1014 passed + 1 skipped
+  (the pre-existing multi-entry skip; baseline before the change was
+  848 / 1008+1, so +6 new tests, zero regressions). New tests: D1 two
+  refresh-containment tests (AP path warns once across two polls, flag
+  resets on success, primary-MACs path contained); D2 entry-filtered
+  lookup test with a fake 2026.8-style registry; D3 restore test
+  (restored `is_wired: true` -> home, false/absent -> not_home, STA match
+  wins, picked unaffected); D6 null-`switch_name` omission; D4 errors
+  redaction (strings -> `**REDACTED**`, count kept, scalars kept,
+  `systemDateTime`/`activeBranch` stay). Deviations: none from the
+  allowed visible changes. Notes: (a) D2 covers both
+  `async_get_entry_device` and `async_get_entry_device_by_connection`
+  (the identifier helper had no coverage); (b) `RestoreEntity` imports
+  from `homeassistant.helpers.restore_state` (`restore_entity` exists on
+  neither test venv); verified working on both venvs. Release-notes
+  draft for the 2.12.1 GitHub release is in the CP1 handoff report
+  (no PR opened; implementer stops at CP1).

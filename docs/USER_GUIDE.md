@@ -1199,11 +1199,12 @@ switch (excluding the switch's own uplink port):
   `switchTopology`. Wired hosts directly on the Firewalla box, behind a
   non-Firewalla switch, or wired behind an AP do not receive automatic wired
   trackers or `switch_*` attributes
-- **Hidden, enabled, no extra tracked-client devices:** automatic wired
-  trackers follow the same visibility (`visible = False`), enabled state, and
-  MAC-only device behavior as automatic Wi-Fi trackers, and are deduplicated
-  with both hand-picked and Wi-Fi trackers (Wi-Fi attributes take precedence
-  when `staInfo` matches)
+- **Hidden, enabled, own MAC-only device:** automatic wired trackers follow
+  the same visibility (`visible = False`) and enabled state as automatic
+  Wi-Fi trackers; each one gets its own MAC-only device, the same as
+  automatic Wi-Fi trackers, and no other devices are added. They are
+  deduplicated with both hand-picked and Wi-Fi trackers (Wi-Fi attributes
+  take precedence when `staInfo` matches)
 - **Presence rule:** unlike Wi-Fi auto trackers, automatic wired trackers use
   the same away-window presence rule (`device_tracker_away_window`) as
   hand-picked trackers rather than tree presence, so a slow FWAPC poll or
@@ -1213,7 +1214,9 @@ switch (excluding the switch's own uplink port):
   switch port in `switchTopology`, both hand-picked and automatic trackers
   expose `switch_mac` (normalized switch MAC), `switch_name` (from the switch
   asset, falling back to the tree node name), `switch_port` (`int` when
-  numeric, string if non-numeric, omitted if empty/null), and `is_wired: true`.
+  numeric, string if non-numeric), and `is_wired: true`. `switch_name` and
+  `switch_port` are omitted when empty or missing rather than left null, the
+  same as the Switch Status `upstream_*` keys.
   Attributes are retained for up to 2 consecutive missing or malformed
   `switchTopology` polls and cleared on the 3rd
 - **Startup cleanup limits:**
