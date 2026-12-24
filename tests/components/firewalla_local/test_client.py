@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import time
 from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
@@ -3267,13 +3269,18 @@ async def test_wifi_capture_payload_sends_one_op_per_ap_uid_and_group() -> None:
             "_async_send_local_message",
             AsyncMock(return_value=box_payload),
         ) as mock_send:
-            result, request_form = await client.async_get_wifi_capture_payload(
+            (
+                result,
+                request_form,
+                first_error,
+            ) = await client.async_get_wifi_capture_payload(
                 ap_uids=("ap-uid-1", "ap-uid-2"),
                 group_ids=("g1",),
             )
 
     assert mock_send.await_count == 1
     assert request_form == "fwapcOps-only"
+    assert first_error is None
     kwargs = mock_send.await_args_list[0].kwargs
     assert kwargs["message_type"] == "init"
     assert kwargs["target"] == "0.0.0.0"
@@ -3320,12 +3327,17 @@ async def test_wifi_capture_payload_falls_back_to_full_init() -> None:
             "_async_send_local_message",
             AsyncMock(side_effect=[{}, full_payload]),
         ) as mock_send:
-            result, request_form = await client.async_get_wifi_capture_payload(
+            (
+                result,
+                request_form,
+                first_error,
+            ) = await client.async_get_wifi_capture_payload(
                 ap_uids=("ap-uid-1",),
                 group_ids=("g1",),
             )
 
     assert request_form == "init-fallback"
+    assert first_error is None
     assert mock_send.await_count == 2
     fallback_data = mock_send.await_args_list[1].kwargs["data"]
     # The fallback is the runtime request's fields plus the same ops.
@@ -3364,12 +3376,17 @@ async def test_wifi_capture_payload_no_fallback_when_one_key_present() -> None:
             "_async_send_local_message",
             AsyncMock(return_value={"stationStatus": {"stations": []}}),
         ) as mock_send:
-            result, request_form = await client.async_get_wifi_capture_payload(
+            (
+                result,
+                request_form,
+                first_error,
+            ) = await client.async_get_wifi_capture_payload(
                 ap_uids=("ap-uid-1",),
                 group_ids=("g1",),
             )
 
     assert request_form == "fwapcOps-only"
+    assert first_error is None
     assert mock_send.await_count == 1
     assert result == {
         "apLiveStats": {},
@@ -3397,7 +3414,11 @@ async def test_wifi_capture_payload_without_ids_sends_only_shared_ops() -> None:
             "_async_send_local_message",
             AsyncMock(return_value={"ssidStatus": {"ssids": []}}),
         ) as mock_send:
-            result, request_form = await client.async_get_wifi_capture_payload()
+            (
+                result,
+                request_form,
+                first_error,
+            ) = await client.async_get_wifi_capture_payload()
 
     assert [
         (op["key"], op["path"])
@@ -3407,6 +3428,7 @@ async def test_wifi_capture_payload_without_ids_sends_only_shared_ops() -> None:
         ("stationStatus", "/status/station"),
     ]
     assert request_form == "fwapcOps-only"
+    assert first_error is None
     assert result["apLiveStats"] == {}
     assert result["apGroupStatus"] == {}
 
@@ -3419,3 +3441,74 @@ def test_runtime_fwapc_ops_unchanged_by_wifi_capture() -> None:
         ("switchTopology", "/status/wired_station"),
         ("switchInfo", "/status/switch"),
     )
+
+
+@pytest.mark.asyncio
+async def test_wifi_capture_payload_falls_back_after_send_error() -> None:
+    """Test a raising ops-only send retries as a full init with first_error."""
+    async with ClientSession() as session:
+        client = FirewallaApiClient(
+            session=session,
+            host="192.168.200.1",
+            gid="gid-123",
+            eid="eid-123",
+            aid="aid-123",
+            symmetric_key=TEST_SYMMETRIC_KEY,
+            device_name="Home Assistant",
+        )
+        full_payload = {"ssidStatus": {"ssids": []}}
+        with patch.object(
+            client,
+            "_async_send_local_message",
+            AsyncMock(
+                side_effect=[
+                    TimeoutError("hung fwapc op"),
+                    full_payload,
+                ]
+            ),
+        ) as mock_send:
+            (
+                result,
+                request_form,
+                first_error,
+            ) = await client.async_get_wifi_capture_payload()
+
+    assert mock_send.await_count == 2
+    assert request_form == "init-fallback"
+    assert first_error == "TimeoutError"
+    assert result["ssidStatus"] == {"ssids": []}
+
+
+@pytest.mark.asyncio
+async def test_wifi_capture_payload_send_is_time_bounded() -> None:
+    """Test a never-returning send ends within the capture timeout."""
+    async with ClientSession() as session:
+        client = FirewallaApiClient(
+            session=session,
+            host="192.168.200.1",
+            gid="gid-123",
+            eid="eid-123",
+            aid="aid-123",
+            symmetric_key=TEST_SYMMETRIC_KEY,
+            device_name="Home Assistant",
+        )
+
+        async def _never_returns(*args: object, **kwargs: object) -> object:
+            await asyncio.sleep(60)
+            return {}
+
+        started = time.monotonic()
+        with (
+            patch(
+                "custom_components.firewalla_local.api.client._PAIRING_TIMEOUT_SECONDS",
+                0.05,
+            ),
+            patch.object(client, "_async_send_local_message", _never_returns),
+            pytest.raises(TimeoutError),
+        ):
+            await client.async_get_wifi_capture_payload()
+        elapsed = time.monotonic() - started
+
+    # Both the ops-only send and its full-init fallback hang, so the bound is
+    # two timeouts with generous headroom, not minutes.
+    assert elapsed < 5

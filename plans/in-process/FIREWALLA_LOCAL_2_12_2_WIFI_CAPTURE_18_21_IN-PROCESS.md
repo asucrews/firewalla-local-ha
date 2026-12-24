@@ -63,6 +63,22 @@ D7. **One download must be enough (planner amendment after CP1 report).** Two pa
       no values, depth <= 3, MAC-shaped keys tokenized) under the last init payload's `networkConfig.apc`, so the
       real group field can be found from the same download if the guess is wrong.
     - Tests for both.
+D8. **Pre-review round 1 amendments (planner).**
+    - Keys (B1): in `wifi_capture` (results and `apc_key_paths`), a dict key is kept only if it looks like a
+      field name (`^[A-Za-z][A-Za-z0-9_]{0,40}$`, no spaces or dashes), a uuid, an opaque uid already present as
+      an asset key in the last init payload, or becomes a MAC token (MAC-shaped in any common form, including
+      12 hex digits without separators). Every other key becomes a stable per-dump token (`KEY_1`, `KEY_2`, …).
+      Also tokenize any key equal (case-insensitive) to a known SSID or host name from the last init payload,
+      since a one-word SSID looks like a field name.
+    - Timeout (B2): wrap each capture send in `asyncio.timeout(_PAIRING_TIMEOUT_SECONDS)`; the message-level
+      `COMMAND_TIMEOUT` alone does not bound the HTTP call. Total stays at most about 2 x 15 s.
+    - Fallback on failure: if the ops-only request raises (other than cancellation) or times out, also try the
+      full init once (still bounded by the second timeout); `request` reads `"init-fallback"` and the first error
+      class goes in `first_error`.
+    - Enum values: drop the space from the allowed characters.
+    - Tests: keys (SSID-like, host-like, spaced, 12-hex MAC, serial-like) are tokenized; a never-returning send
+      ends within the bound; diagnostics passes the shared context (a test fails if it stops doing so). Use
+      generic fixtures (`Example Host`, `example-ssid`), no personal names.
 
 ## Allowed visible changes
 
@@ -146,3 +162,14 @@ V3. Live, after install: the user downloads diagnostics twice, 1–2 minutes apa
   adds `apc_key_paths` (sorted, names only, depth <= 3, MAC segments tokenized
   with the dump registry). USER_GUIDE now says up to 30 s. Time bound holds:
   still one diagnostics call, at most two 15 s inits.
+- 2026-12-24: implementer did D8 in one commit (see below), re-ran V1 on both
+  venvs (ruff, format, mypy clean). Dict keys in the capture and key paths
+  follow the keep rule (field-like, uuid, known asset uid, MAC incl. 12-hex,
+  else stable KEY token; known SSID/host names from the last init payload
+  always tokenize). Each capture send is wrapped in
+  `asyncio.timeout(_PAIRING_TIMEOUT_SECONDS)`; an ops-only raise or timeout
+  (other than cancellation) falls back to one full init with `first_error`
+  set. Enum values lost the space. New tests pin the key rule, the timeout
+  bound, the shared registry, and generic fixtures; USER_GUIDE needed no
+  change (bound still 30 s).
+- 2026-12-24: pre-review round 1 (Sonnet): FIXES NEEDED (B1 non-MAC keys kept verbatim, B2 timeout not enforced). Planner added D8.

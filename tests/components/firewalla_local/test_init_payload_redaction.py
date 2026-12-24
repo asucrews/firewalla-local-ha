@@ -1111,11 +1111,11 @@ def test_redact_wifi_capture_default_deny() -> None:
     capture = {
         "apLiveStats": {
             "ap-uid-1": {
-                "ssid": "MyHomeWiFi",
+                "ssid": "example-ssid",
                 "band": "5g",
                 "channel": 36,
-                "name": "Kaden Phone",
-                "hostname": "kaden-phone",
+                "name": "Example Host",
+                "hostname": "example-host",
                 "ip": "192.0.2.5",
                 "ip6": "2001:0db8:0000:0000:0000:0000:0000:0001",
                 "mac": "02:00:00:00:00:01",
@@ -1125,13 +1125,13 @@ def test_redact_wifi_capture_default_deny() -> None:
                 "lastSeen": None,
             }
         },
-        "ssidStatus": {"ssids": [{"ssid": "MyHomeWiFi", "band": "6g"}]},
+        "ssidStatus": {"ssids": [{"ssid": "example-ssid", "band": "6g"}]},
         "stationStatus": {
             "stations": [
                 {
                     "mac": "02:00:00:00:00:02",
                     "ip": "192.0.2.6",
-                    "hostname": "guest-laptop",
+                    "hostname": "guest-device",
                 }
             ]
         },
@@ -1139,14 +1139,15 @@ def test_redact_wifi_capture_default_deny() -> None:
         "futureKey": {"anything": "goes"},
     }
 
-    redacted = redact_wifi_capture(capture)
+    # Diagnostics passes the payload's asset uids, so the known AP uid is kept.
+    redacted = redact_wifi_capture(capture, asset_uids=frozenset({"ap-uid-1"}))
     serialized = json.dumps(redacted)
 
     for leaked in (
-        "MyHomeWiFi",
-        "Kaden Phone",
-        "kaden-phone",
-        "guest-laptop",
+        "example-ssid",
+        "Example Host",
+        "example-host",
+        "guest-device",
         "192.0.2.5",
         "192.0.2.6",
         "2001:0db8:0000:0000:0000:0000:0000:0001",
@@ -1243,7 +1244,7 @@ def test_redact_wifi_capture_shares_mac_tokens_with_init_payload() -> None:
 
 
 def test_apc_key_paths_names_only_depth_capped_mac_tokenized() -> None:
-    """Test apc key paths carry names only, cap depth, and tokenize MACs."""
+    """Test key paths carry names only, cap depth, and follow the key rule."""
     from custom_components.firewalla_local.helpers import init_payload_redaction
 
     context = init_payload_redaction._RedactionContext()
@@ -1252,24 +1253,30 @@ def test_apc_key_paths_names_only_depth_capped_mac_tokenized() -> None:
             "02:00:00:00:00:01": {
                 "sysConfig": {"name": "Lab AP", "channel": {"2g": "1"}},
                 "model": "fwap-D",
-            }
+            },
+            "ap-uid-1": {"sysConfig": {}},
         },
-        "profile": {"uuid-1": {"ssid": "MyHomeWiFi"}},
+        "profile": {"123e4567-e89b-12d3-a456-426614174000": {"ssid": "example-ssid"}},
         "groups": {},
     }
 
-    paths = init_payload_redaction.apc_key_paths(apc, context=context)
+    paths = init_payload_redaction.apc_key_paths(
+        apc, context=context, asset_uids=frozenset({"ap-uid-1"})
+    )
     serialized = json.dumps(paths)
 
     assert paths == sorted(paths)
     # Names only: key names are listed, but no value anywhere.
-    for leaked in ("Lab AP", "MyHomeWiFi", "fwap-D"):
+    for leaked in ("Lab AP", "example-ssid", "fwap-D"):
         assert leaked not in serialized
-    assert "profile.uuid-1" in paths
+    profile_id = "profile.123e4567-e89b-12d3-a456-426614174000"
+    assert profile_id in paths
     # The MAC segment is a token, and depth stops at three segments.
     assert "assets.**REDACTED_MAC_1**.model" in paths
     assert "assets.**REDACTED_MAC_1**.sysConfig" in paths
-    assert "profile.uuid-1.ssid" in paths
+    assert f"{profile_id}.ssid" in paths
+    # A known asset uid survives the key rule; an SSID value never appears.
+    assert "assets.ap-uid-1.sysConfig" in paths
     assert not [path for path in paths if len(path.split(".")) > 3]
     # The token matches the same MAC redacted anywhere else in the dump.
     init = init_payload_redaction.redact_runtime_init_payload(
@@ -1277,3 +1284,54 @@ def test_apc_key_paths_names_only_depth_capped_mac_tokenized() -> None:
         context=context,
     )
     assert init["hosts"][0]["mac"] == "**REDACTED_MAC_1**"
+
+
+def test_redact_wifi_key_rule_tokenizes_non_field_keys() -> None:
+    """Test the D8 key rule keeps only field-like, uuid, uid or MAC keys."""
+    from custom_components.firewalla_local.helpers import init_payload_redaction
+
+    context = init_payload_redaction._RedactionContext()
+    asset_uids = frozenset({"ap-uid-1"})
+    known_names = frozenset({"example-ssid", "example host"})
+    capture = {
+        "stationStatus": {
+            "Smith Family WiFi": {},
+            "kids-ipad": {},
+            "020000000001": {"band": "5g"},
+            "SN FWAP123456": {},
+            "Example-SSID": {},
+            "Example Host": {},
+            "123e4567-e89b-12d3-a456-426614174000": {},
+            "ap-uid-1": {},
+            "field_name1": {},
+        }
+    }
+
+    redacted = init_payload_redaction.redact_wifi_capture(
+        capture, context=context, asset_uids=asset_uids, known_names=known_names
+    )
+    serialized = json.dumps(redacted)
+    stations = redacted["stationStatus"]
+
+    for leaked in (
+        "Smith Family WiFi",
+        "kids-ipad",
+        "020000000001",
+        "SN FWAP123456",
+        "Example-SSID",
+        "Example Host",
+    ):
+        assert leaked not in serialized
+    # Spaced, dashed, one-word-SSID and serial-like keys land on stable
+    # per-dump KEY tokens; the known SSID and host name match case-insensitively.
+    tokened = [key for key in stations if key.startswith("**REDACTED_KEY_")]
+    assert len(tokened) == 5
+    assert len(set(tokened)) == 5
+    # The 12-hex key joins the same MAC token as the colon spelling.
+    assert "**REDACTED_MAC_1**" in stations
+    assert stations["**REDACTED_MAC_1**"] == {"band": "5g"}
+    assert "020000000001" not in stations
+    # Uuids, known asset uids and field names are kept.
+    assert "123e4567-e89b-12d3-a456-426614174000" in stations
+    assert "ap-uid-1" in stations
+    assert "field_name1" in stations

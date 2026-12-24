@@ -68,6 +68,55 @@ def _wifi_capture_ap_uids(coordinator: object) -> tuple[str, ...]:
     )
 
 
+_HOST_NAME_KEYS: Final = ("name", "bname", "dhcpName", "bonjourName")
+
+
+def _wifi_capture_key_knowledge(
+    last_init_payload: object,
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Collect asset uids and SSID/host names from the last init payload.
+
+    Asset uids let opaque map keys survive the D8 key rule; SSID and host
+    names make even one-word lookalikes land on KEY tokens. Compared
+    case-insensitively; only key names are ever used, never values.
+    """
+    asset_uids: set[str] = set()
+    known_names: set[str] = set()
+    if not isinstance(last_init_payload, dict):
+        return frozenset(), frozenset()
+    network_config = last_init_payload.get("networkConfig")
+    apc = network_config.get("apc") if isinstance(network_config, dict) else None
+    if isinstance(apc, dict):
+        assets = apc.get("assets")
+        if isinstance(assets, dict):
+            asset_uids.update(
+                key.lower() for key in assets if isinstance(key, str) and key
+            )
+        profile = apc.get("profile")
+        if isinstance(profile, dict):
+            for raw_profile in profile.values():
+                if not isinstance(raw_profile, dict):
+                    continue
+                ssid = raw_profile.get("ssid")
+                if isinstance(ssid, str) and ssid.strip():
+                    known_names.add(ssid.strip().lower())
+    live_assets = last_init_payload.get("assets")
+    if isinstance(live_assets, dict):
+        asset_uids.update(
+            key.lower() for key in live_assets if isinstance(key, str) and key
+        )
+    hosts = last_init_payload.get("hosts")
+    if isinstance(hosts, list):
+        for host in hosts:
+            if not isinstance(host, dict):
+                continue
+            for name_key in _HOST_NAME_KEYS:
+                name = host.get(name_key)
+                if isinstance(name, str) and name.strip():
+                    known_names.add(name.strip().lower())
+    return frozenset(asset_uids), frozenset(known_names)
+
+
 def _wifi_capture_group_ids(last_init_payload: object) -> tuple[str, ...]:
     """Return the AP group ids to probe with per-group status ops.
 
@@ -104,12 +153,15 @@ async def _async_wifi_capture_section(
     try:
         last_init_payload = getattr(coordinator, "last_init_payload", None)
         group_ids = _wifi_capture_group_ids(last_init_payload)
-        raw, request_form = await client.async_get_wifi_capture_payload(
+        asset_uids, known_names = _wifi_capture_key_knowledge(last_init_payload)
+        raw, request_form, first_error = await client.async_get_wifi_capture_payload(
             ap_uids=_wifi_capture_ap_uids(coordinator),
             group_ids=group_ids,
         )
-        # Default deny (D4), sharing the dump's token registry (D4).
-        redacted = redact_wifi_capture(raw, context=context)
+        # Default deny (D4, D8), sharing the dump's token registry (D4).
+        redacted = redact_wifi_capture(
+            raw, context=context, asset_uids=asset_uids, known_names=known_names
+        )
         fetched = datetime.now(UTC)
         section: dict[str, object] = {
             # The time contract needs both forms: ISO to read, epoch to compute.
@@ -118,6 +170,8 @@ async def _async_wifi_capture_section(
             "request": request_form,
             **redacted,
         }
+        if first_error is not None:
+            section["first_error"] = first_error
         if not group_ids:
             section["apGroupStatus"] = {"skipped": "no group ids"}
         # Group id discovery aid (D7): key names only, so the real group field
@@ -128,7 +182,9 @@ async def _async_wifi_capture_section(
             else None
         )
         apc = network_config.get("apc") if isinstance(network_config, dict) else None
-        section["apc_key_paths"] = apc_key_paths(apc, context=context)
+        section["apc_key_paths"] = apc_key_paths(
+            apc, context=context, asset_uids=asset_uids, known_names=known_names
+        )
         return section
     except Exception as err:  # diagnostics must never fail because of the capture
         return {"error": type(err).__name__}

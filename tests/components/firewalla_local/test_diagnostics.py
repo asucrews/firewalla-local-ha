@@ -676,7 +676,7 @@ def _wifi_coordinator(
     else:
         client = SimpleNamespace(
             async_get_wifi_capture_payload=AsyncMock(
-                return_value=(capture_result, "fwapcOps-only")
+                return_value=(capture_result, "fwapcOps-only", None)
             )
         )
     access_points = tuple(
@@ -689,9 +689,12 @@ def _wifi_coordinator(
         is_access_point=lambda asset_id: asset_id in real_aps,
     )
     groups = {group_id: {"name": "Group"} for group_id in group_ids}
+    assets = {asset_id: {"model": "fwap-D"} for asset_id in ap_asset_ids}
     return SimpleNamespace(
         data=None,
-        last_init_payload={"networkConfig": {"apc": {"assets": {}, "groups": groups}}},
+        last_init_payload={
+            "networkConfig": {"apc": {"assets": assets, "groups": groups}}
+        },
         client=client,
         wireless_manager=wireless_manager,
     )
@@ -735,11 +738,12 @@ async def test_diagnostics_wifi_capture_success_probes_only_real_aps(
 
     section = cast(dict[str, Any], diagnostics["wifi_capture"])
     assert section["request"] == "fwapcOps-only"
+    assert "first_error" not in section
     assert section["fetched_at"] is not None
     assert section["fetched_at_timestamp"] is not None
     # No group ids on this box, so no group op went out (D2).
     assert section["apGroupStatus"] == {"skipped": "no group ids"}
-    # MACs are already tokens in the T1 generic pass and stay tokens in T2.
+    # The known AP uid survives the D8 key rule; its station MAC is a token.
     assert section["apLiveStats"] == {"ap-uid-1": {"sta": ["**REDACTED_MAC_1**"]}}
     assert section["ssidStatus"] == {"ssids": []}
     # The rest of the dump is untouched by the capture.
@@ -804,7 +808,8 @@ async def test_diagnostics_wifi_capture_with_group_ids_keeps_group_map(
     call_kwargs = coordinator.client.async_get_wifi_capture_payload.await_args.kwargs
     assert call_kwargs["group_ids"] == ("g1",)
     section = cast(dict[str, Any], diagnostics["wifi_capture"])
-    # Default deny (D4): the enum value survives, the opaque uid does not.
+    # Keys survive the D8 rule (field-like, plus asset uids); the enum value
+    # survives, but the opaque uid value is still redacted.
     assert section["apGroupStatus"] == {"g1": {"band": "5g", "aps": ["**REDACTED**"]}}
 
 
@@ -835,6 +840,7 @@ async def test_diagnostics_wifi_capture_lists_apc_key_paths_and_form(
                 "apGroupStatus": {},
             },
             "init-fallback",
+            "TimeoutError",
         )
     )
     diagnostics = await async_get_config_entry_diagnostics(
@@ -844,6 +850,8 @@ async def test_diagnostics_wifi_capture_lists_apc_key_paths_and_form(
     section = cast(dict[str, Any], diagnostics["wifi_capture"])
     # The client's form flows through untouched, so V3 can tell them apart.
     assert section["request"] == "init-fallback"
+    # The first error rides along as a plain class name, never redacted.
+    assert section["first_error"] == "TimeoutError"
     key_paths = cast(list[str], section["apc_key_paths"])
     assert key_paths == sorted(key_paths)
     serialized = json.dumps(section["apc_key_paths"])
@@ -851,3 +859,37 @@ async def test_diagnostics_wifi_capture_lists_apc_key_paths_and_form(
     assert "Lab AP" not in serialized
     assert "02:00:00:00:00:01" not in serialized
     assert "assets.**REDACTED_MAC_1**.sysConfig" in key_paths
+
+
+async def test_diagnostics_wifi_capture_shares_tokens_with_init_payload(
+    hass: HomeAssistant,
+) -> None:
+    """Test the capture and the init payload are redacted with one registry.
+
+    The capture holds MAC A while the init hosts list MAC B then MAC A. With
+    one shared registry the capture token equals the init's second token and
+    differs from its first; with two registries both firsts would be MAC_1 and
+    this fails. A test that breaks if diagnostics stops passing its context to
+    redact_runtime_init_payload.
+    """
+    coordinator = _wifi_coordinator(
+        capture_result={
+            "apLiveStats": {},
+            "ssidStatus": None,
+            "stationStatus": {"stations": [{"mac": "02:00:00:00:00:0a"}]},
+            "apGroupStatus": {},
+        }
+    )
+    coordinator.last_init_payload["hosts"] = [
+        {"mac": "02:00:00:00:00:0b"},
+        {"mac": "02:00:00:00:00:0a"},
+    ]
+    diagnostics = await async_get_config_entry_diagnostics(
+        hass, _wifi_entry(coordinator)
+    )
+
+    section = cast(dict[str, Any], diagnostics["wifi_capture"])
+    capture_token = section["stationStatus"]["stations"][0]["mac"]
+    init_payload = cast(dict[str, Any], diagnostics["runtime_init_payload"])
+    assert capture_token == init_payload["hosts"][1]["mac"]
+    assert capture_token != init_payload["hosts"][0]["mac"]

@@ -207,18 +207,82 @@ _WIFI_CAPTURE_ENUM_KEYS: Final = frozenset(
 )
 
 # An enum value is at most 32 characters of letters, digits and radio-ish
-# punctuation. Anything longer or stranger is free text until proven otherwise.
-_WIFI_CAPTURE_ALLOWED_VALUE_RE: Final = re.compile(r"[A-Za-z0-9 ._:/+-]{1,32}\Z")
+# punctuation, without spaces. Anything longer or stranger is free text until
+# proven otherwise.
+_WIFI_CAPTURE_ALLOWED_VALUE_RE: Final = re.compile(r"[A-Za-z0-9._:/+-]{1,32}\Z")
+
+# A dict key is kept only when it looks like a field name: no spaces or dashes.
+_WIFI_CAPTURE_FIELD_NAME_RE: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,40}\Z")
+_UUID_RE: Final = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
+    r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z"
+)
+# A MAC without separators, as some maps key by it.
+_HEX12_MAC_RE: Final = re.compile(r"[0-9a-fA-F]{12}\Z")
 
 
-def _redact_wifi_value(value: Any, key_lower: str, context: _RedactionContext) -> Any:
+def _mac_token_source(stripped: str) -> str | None:
+    """Return the token source for a MAC-shaped string, else None.
+
+    Colon and dash forms pass through (`token_for` normalizes them); a bare
+    12-hex key is expanded to colon form so its token matches every other
+    spelling of the same MAC in the dump.
+    """
+    if _MAC_RE.fullmatch(stripped) is not None:
+        return stripped
+    if _HEX12_MAC_RE.fullmatch(stripped) is not None:
+        lower = stripped.lower()
+        return ":".join(lower[index : index + 2] for index in range(0, 12, 2))
+    return None
+
+
+def _redact_wifi_key(
+    key: Any,
+    context: _RedactionContext,
+    *,
+    asset_uids: frozenset[str] = frozenset(),
+    known_names: frozenset[str] = frozenset(),
+) -> Any:
+    """Redact one wifi-capture or key-path dict key (D8).
+
+    Kept: field-name-like keys, uuids, and opaque uids already present as
+    asset keys in the last init payload. MAC-shaped keys (any common form)
+    become MAC tokens. A key equal to a known SSID or host name -- even a
+    one-word SSID that looks like a field name -- becomes a stable per-dump
+    KEY token, as does anything else.
+    """
+    if not isinstance(key, str) or not key.strip():
+        return key
+    stripped = key.strip()
+    if (mac_source := _mac_token_source(stripped)) is not None:
+        return context.token_for("MAC", mac_source)
+    lowered = stripped.lower()
+    if lowered in known_names:
+        return context.token_for("KEY", stripped)
+    if _UUID_RE.fullmatch(stripped) is not None:
+        return key
+    if lowered in asset_uids:
+        return key
+    if _WIFI_CAPTURE_FIELD_NAME_RE.fullmatch(stripped) is not None:
+        return key
+    return context.token_for("KEY", stripped)
+
+
+def _redact_wifi_value(
+    value: Any,
+    key_lower: str,
+    context: _RedactionContext,
+    *,
+    asset_uids: frozenset[str] = frozenset(),
+    known_names: frozenset[str] = frozenset(),
+) -> Any:
     """Redact one wifi-capture value with default deny (D4)."""
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
         stripped = value.strip()
-        if _MAC_RE.fullmatch(stripped) is not None:
-            return context.token_for("MAC", stripped)
+        if (mac_source := _mac_token_source(stripped)) is not None:
+            return context.token_for("MAC", mac_source)
         if (
             _IPV4_RE.fullmatch(stripped) is not None
             or _IPV6_RE.fullmatch(stripped) is not None
@@ -233,16 +297,25 @@ def _redact_wifi_value(value: Any, key_lower: str, context: _RedactionContext) -
         return _REDACTED
     if isinstance(value, Mapping):
         return {
-            _redact_key(item_key, context): _redact_wifi_value(
+            _redact_wifi_key(
+                item_key, context, asset_uids=asset_uids, known_names=known_names
+            ): _redact_wifi_value(
                 item_value,
                 item_key.lower() if isinstance(item_key, str) else "",
                 context,
+                asset_uids=asset_uids,
+                known_names=known_names,
             )
             for item_key, item_value in value.items()
         }
     if isinstance(value, list):
         # Lists keep their length; each item is judged on its own shape.
-        return [_redact_wifi_value(item, key_lower, context) for item in value]
+        return [
+            _redact_wifi_value(
+                item, key_lower, context, asset_uids=asset_uids, known_names=known_names
+            )
+            for item in value
+        ]
     return _REDACTED
 
 
@@ -250,20 +323,30 @@ def redact_wifi_capture(
     capture: Mapping[str, Any],
     *,
     context: _RedactionContext | None = None,
+    asset_uids: frozenset[str] = frozenset(),
+    known_names: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Redact a diagnostics wifi capture with default deny (D4).
+    """Redact a diagnostics wifi capture with default deny (D4, D8).
 
     Shares the dump's context, so a station's token here equals its ``staInfo``
     token in the init payload and an AP's uid token equals its asset token.
+    Asset uids and known SSID/host names come from the last init payload;
+    anything identifying that is not listed there still lands on a KEY token.
     Unknown top-level keys keep their name but lose their value, so a future
     client key still shows up in a dump without leaking.
     """
     if context is None:
         context = _RedactionContext()
     return {
-        _redact_key(key, context): (
+        _redact_wifi_key(
+            key, context, asset_uids=asset_uids, known_names=known_names
+        ): (
             _redact_wifi_value(
-                value, key.lower() if isinstance(key, str) else "", context
+                value,
+                key.lower() if isinstance(key, str) else "",
+                context,
+                asset_uids=asset_uids,
+                known_names=known_names,
             )
             if isinstance(key, str)
             and key.lower()
@@ -278,13 +361,15 @@ def apc_key_paths(
     apc: object,
     *,
     context: _RedactionContext | None = None,
+    asset_uids: frozenset[str] = frozenset(),
+    known_names: frozenset[str] = frozenset(),
 ) -> list[str]:
     """List key paths (names only, depth <= 3) under ``networkConfig.apc``.
 
     A discovery aid for the diagnostics wifi capture: no value is ever
-    included, and MAC-shaped segments are tokenized with the dump's registry
-    so asset ids cannot be read back. Anything that is not a mapping holds
-    no paths.
+    included. Segments follow the same key rule as the capture itself, so an
+    SSID-keyed map shows a KEY token rather than the household name. Anything
+    that is not a mapping holds no paths.
     """
     if context is None:
         context = _RedactionContext()
@@ -296,7 +381,10 @@ def apc_key_paths(
         for key, value in node.items():
             if not isinstance(key, str) or not key:
                 continue
-            path = (*prefix, _redact_key(key, context))
+            segment = _redact_wifi_key(
+                key, context, asset_uids=asset_uids, known_names=known_names
+            )
+            path = (*prefix, str(segment))
             paths.add(".".join(path))
             if len(path) < 3 and isinstance(value, dict):
                 _walk(value, path)
