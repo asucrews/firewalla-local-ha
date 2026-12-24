@@ -123,4 +123,21 @@ same way as the existing AP7 live entities.
 
 ## Review log
 
-(implementer adds entries here)
+- T1 (implementer, 6eee7a9): `FirewallaSwitchLive` / `FirewallaSwitchPortLive`
+  parse from `switchInfo.info` in `wireless_manager.py` (key then record MAC
+  through `_resolve_ap_asset_id`, switches only); CPU % from cpuUtil counter
+  deltas with since-boot fallback; memory %; last-good retention bounded by
+  `_MAX_MISSING_TOPOLOGY_POLLS`. New `test_switch_live.py` (11 tests). Ruff,
+  format, mypy clean.
+- T2 (implementer, 9ddc18c): `FirewallaSwitch*Sensor` /
+  `FirewallaSwitch*BinarySensor` classes plus `_collect_new_switch_*` in both
+  platforms, `switch_`-prefixed unique IDs, translations/icons. New
+  `test_switch_entities.py`: 10-port switch yields 23 entities (12 sensor + 11
+  binary), all enabled, AP gets none; late-appearing switch covered.
+- T3 (implementer, eb2dfa5): Switch Status D6 attributes gated on live data
+  (no None noise); `firmware_version` keeps config `ver` source; translation
+  names added. Tests for present/absent cases appended to
+  `test_switch_entities.py`.
+- T4 (implementer): version 2.13.0 (`manifest.json`, `pyproject.toml`),
+  USER_GUIDE per-switch section (new entities, SNMP counters note, D6
+  attributes incl. the `poe_budget_util` deviation), this log.
