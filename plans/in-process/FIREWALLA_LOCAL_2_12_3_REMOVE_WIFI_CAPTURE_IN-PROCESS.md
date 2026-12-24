@@ -59,3 +59,13 @@ V3. Live after install: a diagnostics download has no `wifi_capture` key; entity
 ## Review log
 
 - 2026-12-24: plan written.
+- 2026-12-24: implementer T1 done (commit `4535c4f`): restored the 2.12.1
+  revisions of `api/client.py`, `diagnostics.py`,
+  `helpers/init_payload_redaction.py`, the three test files and
+  `docs/USER_GUIDE.md` via `git checkout 5b38dc6 -- <files>` (test files were
+  pure additions, 0 deletions). The shared redaction `context=` parameter was
+  used only by the capture, so it went with it (D2); `_RUNTIME_FWAPC_OPS` and
+  `_PAIRING_FWAPC_OPS` untouched. V1 on T1: ruff, format, mypy clean; pytest
+  855 passed (HA 2026.2) and 1015 passed + 1 skipped (HA 2026.10.4), exactly
+  the 2.12.1 numbers.
+- 2026-12-24: implementer T2 (version 2.12.3) done, STOP at CP1.
