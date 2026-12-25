@@ -558,6 +558,7 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         self._switches_live: dict[str, FirewallaSwitchLive] = {}
         self._missing_switch_polls: int = 0
         self._prev_switch_cpu_counters: dict[str, tuple[float, ...]] = {}
+        self._last_switch_cpu_percent: dict[str, float] = {}
 
     def handle_refresh(self, payload: Mapping[str, object]) -> None:
         """Store the latest raw init payload for wireless reads."""
@@ -1299,11 +1300,23 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         if parsed:
             self._switches_live = parsed
             self._missing_switch_polls = 0
+            self._prune_switch_cpu_memory(set(parsed))
         elif self._switches_live:
             self._missing_switch_polls += 1
             if self._missing_switch_polls > _MAX_MISSING_TOPOLOGY_POLLS:
                 self._switches_live = {}
                 self._missing_switch_polls = 0
+                self._prune_switch_cpu_memory(set())
+
+    def _prune_switch_cpu_memory(self, present_asset_ids: set[str]) -> None:
+        """Drop held CPU values for switches with no live data (D3).
+
+        A switch whose live data was dropped starts fresh on return
+        instead of holding a stale percentage.
+        """
+        for asset_id in list(self._last_switch_cpu_percent):
+            if asset_id not in present_asset_ids:
+                del self._last_switch_cpu_percent[asset_id]
 
     def _parse_switches_live(self) -> dict[str, FirewallaSwitchLive]:
         """Parse live per-switch health and port data from switchInfo.info."""
@@ -1380,6 +1393,8 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         cpuUtil values are counters since boot: the percentage comes from the
         delta between two polls of the same switch. On the first poll, or when
         any counter went down (reboot), fall back to the since-boot ratio.
+        When the counters are unchanged (the switch has not refreshed them),
+        hold the last value instead of going unknown.
         """
         if current is None:
             return None
@@ -1390,14 +1405,18 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         previous = self._prev_switch_cpu_counters.get(asset_id)
         self._prev_switch_cpu_counters[asset_id] = current
         if previous is None or len(previous) != len(current):
+            self._last_switch_cpu_percent[asset_id] = since_boot
             return since_boot
         if any(cur < prev for cur, prev in zip(current, previous, strict=True)):
+            self._last_switch_cpu_percent[asset_id] = since_boot
             return since_boot
         delta_total = total - sum(previous)
         if delta_total <= 0:
-            return None
+            return self._last_switch_cpu_percent.get(asset_id, since_boot)
         delta_idle = current[_SWITCH_CPU_IDLE_INDEX] - previous[_SWITCH_CPU_IDLE_INDEX]
-        return round(100 * (delta_total - delta_idle) / delta_total, 1)
+        percent = round(100 * (delta_total - delta_idle) / delta_total, 1)
+        self._last_switch_cpu_percent[asset_id] = percent
+        return percent
 
     @staticmethod
     def _extract_switch_free_memory(value: object) -> float | None:
