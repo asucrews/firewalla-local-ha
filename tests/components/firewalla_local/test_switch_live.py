@@ -403,6 +403,66 @@ def test_cpu_identical_counters_after_drop_use_since_boot() -> None:
     assert live.cpu_percent == 23.1
 
 
+def test_cpu_advanced_counters_after_drop_use_since_boot() -> None:
+    """Test a returning switch with advanced counters starts fresh (D3/T2a)."""
+    manager = _make_manager()
+    manager.handle_refresh(_payload())
+
+    grown = _switch_record()
+    assert isinstance(grown["systemStatus"], dict)
+    grown["systemStatus"]["cpuUtil"] = _cpu_util(
+        usr=110,
+        nice=20,
+        sys=60,
+        iowait=30,
+        irq=15,
+        soft=15,
+        steal=10,
+        guest=10,
+        idle=900,
+    )
+    manager.handle_refresh(_payload(switch_record=grown))
+    assert manager.get_switch_live(_SWITCH_MAC) is not None
+
+    payload_no_switch: dict[str, Any] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    _SWITCH_MAC: {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Test Switch"},
+                    }
+                }
+            }
+        }
+    }
+    manager.handle_refresh(payload_no_switch)
+    manager.handle_refresh(payload_no_switch)
+    manager.handle_refresh(payload_no_switch)
+    assert manager.get_switch_live(_SWITCH_MAC) is None
+
+    # Returning with advanced counters: the stale baseline was pruned, so
+    # the since-boot ratio is used (26.7), not a delta against the old
+    # counters (which would give 50.0).
+    advanced = _switch_record()
+    assert isinstance(advanced["systemStatus"], dict)
+    advanced["systemStatus"]["cpuUtil"] = _cpu_util(
+        usr=130,
+        nice=30,
+        sys=70,
+        iowait=40,
+        irq=25,
+        soft=25,
+        steal=20,
+        guest=20,
+        idle=990,
+    )
+    manager.handle_refresh(_payload(switch_record=advanced))
+    live = manager.get_switch_live(_SWITCH_MAC)
+    assert live is not None
+    assert live.cpu_percent == 26.7
+
+
 def test_missing_switch_info_retained_then_dropped() -> None:
     """Test missing switchInfo keeps data for 2 polls, then drops it."""
     manager = _make_manager()

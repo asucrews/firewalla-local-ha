@@ -1305,14 +1305,18 @@ class FirewallaWirelessManager(FirewallaBaseManager):
                 self._prune_switch_cpu_memory(set())
 
     def _prune_switch_cpu_memory(self, present_asset_ids: set[str]) -> None:
-        """Drop held CPU values for switches with no live data (D3).
+        """Drop CPU state for switches with no live data (D3).
 
-        A switch whose live data was dropped starts fresh on return
-        instead of holding a stale percentage.
+        A switch whose live data was dropped starts fresh on return,
+        like a brand-new switch: neither a held percentage nor a stale
+        counter baseline survives.
         """
         for asset_id in list(self._last_switch_cpu_percent):
             if asset_id not in present_asset_ids:
                 del self._last_switch_cpu_percent[asset_id]
+        for asset_id in list(self._prev_switch_cpu_counters):
+            if asset_id not in present_asset_ids:
+                del self._prev_switch_cpu_counters[asset_id]
 
     def _parse_switches_live(self) -> dict[str, FirewallaSwitchLive]:
         """Parse live per-switch health and port data from switchInfo.info."""
