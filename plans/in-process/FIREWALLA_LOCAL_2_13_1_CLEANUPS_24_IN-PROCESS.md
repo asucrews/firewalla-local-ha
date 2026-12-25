@@ -81,3 +81,4 @@ Branch `fix/2-13-1-cleanups` from main 99be2ef (worktree /tmp/fw-2131). One comm
 ## Review log
 
 - 2026-12-25: planned (Opus). User: work through #24 and leave no follow-ups behind.
+- 2026-12-25: implemented T1-T5 (Spark).
