@@ -1412,6 +1412,8 @@ class FirewallaWirelessManager(FirewallaBaseManager):
             return since_boot
         delta_total = total - sum(previous)
         if delta_total <= 0:
+            # Defensive fallback: every path that sets the baseline also sets
+            # the held value, so the default is unreachable in live flow.
             return self._last_switch_cpu_percent.get(asset_id, since_boot)
         delta_idle = current[_SWITCH_CPU_IDLE_INDEX] - previous[_SWITCH_CPU_IDLE_INDEX]
         percent = round(100 * (delta_total - delta_idle) / delta_total, 1)

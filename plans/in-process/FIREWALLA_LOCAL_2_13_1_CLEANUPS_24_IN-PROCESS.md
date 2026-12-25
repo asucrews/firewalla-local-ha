@@ -25,7 +25,8 @@ Out of scope: #10 (waits on Firewalla), any new entity, any behaviour change bey
   the last value computed for that switch instead of `None`. Keep a per-asset last-percent dict next to
   `_prev_switch_cpu_counters`. If there is no last value yet, return the since-boot ratio (same as the first
   poll). Reboot (counter went down) and malformed input keep today's behaviour. When a switch's live data is
-  dropped (3rd missing poll), its last-percent entry goes with it, so a returning switch starts fresh.
+  dropped (3rd missing poll), its held percent and its `_prev_switch_cpu_counters` baseline go with it, so a
+  returning switch starts from the since-boot ratio like a brand-new switch.
 - D4 Remove `get_switches_live()` and its two test assertions; `get_switch_live(asset_id)` stays (used by the
   entities). If a test only exercised `get_switches_live`, rewrite it against `get_switch_live` so coverage of
   the empty/one-switch states remains.
@@ -82,3 +83,7 @@ Branch `fix/2-13-1-cleanups` from main 99be2ef (worktree /tmp/fw-2131). One comm
 
 - 2026-12-25: planned (Opus). User: work through #24 and leave no follow-ups behind.
 - 2026-12-25: implemented T1-T5 (Spark).
+- 2026-12-25: T2a (Spark, d6f175d): planner ruling that "starts fresh" means pruning the counter
+  baseline too; added advanced-counters-after-drop test (fails on T2 with 50.0 vs 26.7).
+- 2026-12-25: T2b (Spark): pre-review notes — D3 now names the baseline prune; the
+  `.get(asset_id, since_boot)` default is commented as a defensive fallback.
