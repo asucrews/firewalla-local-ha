@@ -87,3 +87,4 @@ Branch `fix/2-13-1-cleanups` from main 99be2ef (worktree /tmp/fw-2131). One comm
   baseline too; added advanced-counters-after-drop test (fails on T2 with 50.0 vs 26.7).
 - 2026-12-25: T2b (Spark): pre-review notes — D3 now names the baseline prune; the
   `.get(asset_id, since_boot)` default is commented as a defensive fallback.
+- CP1 review (Opus): APPROVED; doc fix T2c.

@@ -1019,7 +1019,10 @@ Each switch device exposes:
 - **Health** binary sensor — on when the switch reports any health state other
   than `Healthy` (from live `/status/switch` data).
 - **CPU usage** sensor — switch CPU usage in percent, derived from the
-  `/status/switch` CPU counters (from live `/status/switch` data).
+  `/status/switch` CPU counters (from live `/status/switch` data). The value
+  covers the change between two polls, falls back to the since-boot ratio on
+  the first poll or after a switch reboot, and keeps the last value when the
+  switch has not updated its counters since the previous poll.
 - **Free memory** sensor — switch free memory in percent (from live
   `/status/switch` data).
 - per-port **Port `<n>`** binary sensors — on when the port reports link up —
