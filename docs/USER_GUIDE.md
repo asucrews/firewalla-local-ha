@@ -1037,7 +1037,8 @@ The **Switch Status** attributes include:
 - `ports` — numerically sorted list of configured switch port numbers
 - `uplink_port`, `upstream_type`, `upstream_mac`, `upstream_name`,
   `upstream_port` — populated from `switchTopology` when the switch appears in
-  the tree (omitted when absent or after 2 consecutive missing/malformed polls).
+  the tree (omitted when absent, kept through up to 2 consecutive
+  missing or malformed polls and omitted on the 3rd).
   `uplink_port` is the switch's own uplink port (`int` when numeric, else
   string); `upstream_type` is the parent node type (`box`, `switch`, or `ap`);
   `upstream_mac`, `upstream_name`, and `upstream_port` identify the parent node
