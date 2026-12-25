@@ -210,7 +210,7 @@ def test_parse_unknown_mac_ignored() -> None:
     manager.handle_refresh(_payload(extra_info={_UNKNOWN_MAC: _switch_record()}))
 
     assert manager.get_switch_live(_UNKNOWN_MAC) is None
-    assert len(manager.get_switches_live()) == 1
+    assert manager.get_switch_live(_SWITCH_MAC) is not None
 
 
 def test_parse_ap_asset_gets_no_switch_live() -> None:
@@ -227,7 +227,7 @@ def test_parse_ap_asset_gets_no_switch_live() -> None:
     )
 
     assert manager.get_switch_live(_AP_MAC) is None
-    assert manager.get_switches_live() == ()
+    assert manager.get_switch_live(_SWITCH_MAC) is None
     # The AP7 live surface still works independently.
     assert manager.get_access_point_live(_AP_MAC) is not None
 

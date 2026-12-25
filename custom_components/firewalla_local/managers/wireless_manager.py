@@ -823,10 +823,6 @@ class FirewallaWirelessManager(FirewallaBaseManager):
         """Return the live AP7 view for one access point."""
         return self._access_points_live.get(asset_id)
 
-    def get_switches_live(self) -> tuple[FirewallaSwitchLive, ...]:
-        """Return the live views for all configured Firewalla switches."""
-        return tuple(self._switches_live.values())
-
     def get_switch_live(self, asset_id: str) -> FirewallaSwitchLive | None:
         """Return the live switch view for one switch asset."""
         return self._switches_live.get(asset_id)
