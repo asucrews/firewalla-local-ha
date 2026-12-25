@@ -267,13 +267,19 @@ class FirewallaDataUpdateCoordinator(DataUpdateCoordinator[FirewallaRuntimeSnaps
     def _reconcile_devices_safely(self, reconcile: Callable[[], None]) -> None:
         """Run one per-poll device reconcile without failing the refresh.
 
-        One registry fault logs one warning, then stays quiet until a
-        reconcile succeeds again, while entity updates keep flowing.
+        One registry fault logs one warning; later faults in the same
+        streak log one debug line each, until a reconcile succeeds again,
+        while entity updates keep flowing.
         """
         try:
             reconcile()
         except Exception:
             if self._reconcile_error_logged:
+                LOGGER.debug(
+                    "Error reconciling Firewalla devices during refresh "
+                    "(repeated failure); entity updates continue",
+                    exc_info=True,
+                )
                 return
             self._reconcile_error_logged = True
             LOGGER.warning(

@@ -3,10 +3,10 @@
   "name": "Firewalla Local",
   "codeowners": ["@ccpk1"],
   "config_flow": true,
-  "documentation": "https://github.com/ccpk1/firewalla-local-ha",
+  "documentation": "https://github.com/asucrews/firewalla-local-ha",
   "integration_type": "device",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/ccpk1/firewalla-local-ha/issues",
+  "issue_tracker": "https://github.com/asucrews/firewalla-local-ha/issues",
   "loggers": ["custom_components.firewalla_local"],
-  "version": "2.13.0"
+  "version": "2.13.1"
 }

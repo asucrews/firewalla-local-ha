@@ -210,7 +210,7 @@ def test_parse_unknown_mac_ignored() -> None:
     manager.handle_refresh(_payload(extra_info={_UNKNOWN_MAC: _switch_record()}))
 
     assert manager.get_switch_live(_UNKNOWN_MAC) is None
-    assert len(manager.get_switches_live()) == 1
+    assert manager.get_switch_live(_SWITCH_MAC) is not None
 
 
 def test_parse_ap_asset_gets_no_switch_live() -> None:
@@ -227,7 +227,7 @@ def test_parse_ap_asset_gets_no_switch_live() -> None:
     )
 
     assert manager.get_switch_live(_AP_MAC) is None
-    assert manager.get_switches_live() == ()
+    assert manager.get_switch_live(_SWITCH_MAC) is None
     # The AP7 live surface still works independently.
     assert manager.get_access_point_live(_AP_MAC) is not None
 
@@ -323,6 +323,144 @@ def test_late_appearing_switch_gets_live_data() -> None:
     live = manager.get_switch_live(_SWITCH_MAC)
     assert live is not None
     assert live.healthy == "Healthy"
+
+
+def test_cpu_identical_counters_hold_last_percent() -> None:
+    """Test unchanged cpuUtil counters hold the last % instead of None (D3)."""
+    manager = _make_manager()
+    manager.handle_refresh(_payload())
+    first = manager.get_switch_live(_SWITCH_MAC)
+    assert first is not None and first.cpu_percent == 19.0
+
+    grown = _switch_record()
+    assert isinstance(grown["systemStatus"], dict)
+    grown["systemStatus"]["cpuUtil"] = _cpu_util(
+        usr=110,
+        nice=20,
+        sys=60,
+        iowait=30,
+        irq=15,
+        soft=15,
+        steal=10,
+        guest=10,
+        idle=900,
+    )
+    manager.handle_refresh(_payload(switch_record=grown))
+    second = manager.get_switch_live(_SWITCH_MAC)
+    assert second is not None
+    assert second.cpu_percent == 47.1
+
+    # Same counters again: the switch has not refreshed them, so hold.
+    manager.handle_refresh(_payload(switch_record=grown))
+    third = manager.get_switch_live(_SWITCH_MAC)
+    assert third is not None
+    assert third.cpu_percent == 47.1
+
+
+def test_cpu_identical_counters_after_drop_use_since_boot() -> None:
+    """Test a dropped switch clears the held % and starts fresh (D3)."""
+    manager = _make_manager()
+    manager.handle_refresh(_payload())
+
+    grown = _switch_record()
+    assert isinstance(grown["systemStatus"], dict)
+    grown["systemStatus"]["cpuUtil"] = _cpu_util(
+        usr=110,
+        nice=20,
+        sys=60,
+        iowait=30,
+        irq=15,
+        soft=15,
+        steal=10,
+        guest=10,
+        idle=900,
+    )
+    manager.handle_refresh(_payload(switch_record=grown))
+    assert manager.get_switch_live(_SWITCH_MAC) is not None
+
+    payload_no_switch: dict[str, Any] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    _SWITCH_MAC: {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Test Switch"},
+                    }
+                }
+            }
+        }
+    }
+    manager.handle_refresh(payload_no_switch)
+    manager.handle_refresh(payload_no_switch)
+    manager.handle_refresh(payload_no_switch)
+    assert manager.get_switch_live(_SWITCH_MAC) is None
+
+    # Returning with the same counters as before the drop: no held value
+    # survives, so the since-boot ratio is used (23.1), not the held 47.1.
+    manager.handle_refresh(_payload(switch_record=grown))
+    live = manager.get_switch_live(_SWITCH_MAC)
+    assert live is not None
+    assert live.cpu_percent == 23.1
+
+
+def test_cpu_advanced_counters_after_drop_use_since_boot() -> None:
+    """Test a returning switch with advanced counters starts fresh (D3/T2a)."""
+    manager = _make_manager()
+    manager.handle_refresh(_payload())
+
+    grown = _switch_record()
+    assert isinstance(grown["systemStatus"], dict)
+    grown["systemStatus"]["cpuUtil"] = _cpu_util(
+        usr=110,
+        nice=20,
+        sys=60,
+        iowait=30,
+        irq=15,
+        soft=15,
+        steal=10,
+        guest=10,
+        idle=900,
+    )
+    manager.handle_refresh(_payload(switch_record=grown))
+    assert manager.get_switch_live(_SWITCH_MAC) is not None
+
+    payload_no_switch: dict[str, Any] = {
+        "networkConfig": {
+            "apc": {
+                "assets": {
+                    _SWITCH_MAC: {
+                        "model": "fwsw-B",
+                        "sysConfig": {"name": "Test Switch"},
+                    }
+                }
+            }
+        }
+    }
+    manager.handle_refresh(payload_no_switch)
+    manager.handle_refresh(payload_no_switch)
+    manager.handle_refresh(payload_no_switch)
+    assert manager.get_switch_live(_SWITCH_MAC) is None
+
+    # Returning with advanced counters: the stale baseline was pruned, so
+    # the since-boot ratio is used (26.7), not a delta against the old
+    # counters (which would give 50.0).
+    advanced = _switch_record()
+    assert isinstance(advanced["systemStatus"], dict)
+    advanced["systemStatus"]["cpuUtil"] = _cpu_util(
+        usr=130,
+        nice=30,
+        sys=70,
+        iowait=40,
+        irq=25,
+        soft=25,
+        steal=20,
+        guest=20,
+        idle=990,
+    )
+    manager.handle_refresh(_payload(switch_record=advanced))
+    live = manager.get_switch_live(_SWITCH_MAC)
+    assert live is not None
+    assert live.cpu_percent == 26.7
 
 
 def test_missing_switch_info_retained_then_dropped() -> None:
